@@ -84,6 +84,7 @@ async def main(force: bool = False) -> None:
             ModelAlias(org_id=org.id, alias="chat-think", description="reasoning model"),
             ModelAlias(org_id=org.id, alias="chat-mock", description="mock upstream for tests"),
             ModelAlias(org_id=org.id, alias="chat-fail", description="mock upstream that always rate limits"),
+            ModelAlias(org_id=org.id, alias="chat-broken", description="mock upstream that always 500s"),
         ]
         session.add_all(aliases)
         await session.flush()
@@ -172,6 +173,14 @@ async def main(force: bool = False) -> None:
                 priority=1,
                 weight=1,
             ),
+            Deployment(
+                alias_id=by_alias["chat-broken"].id,
+                credential_id=mock_cred.id,
+                upstream_model="server-error",
+                tier="test",
+                priority=1,
+                weight=1,
+            ),
         ]
         session.add_all(deployments)
 
@@ -180,6 +189,7 @@ async def main(force: bool = False) -> None:
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-fast"].id),
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-mock"].id),
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-fail"].id),
+                ModelAccess(team_id=platform.id, alias_id=by_alias["chat-broken"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-fast"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-think"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-mock"].id),
@@ -232,6 +242,16 @@ async def main(force: bool = False) -> None:
             token, digest, prefix = generate_key()
             session.add(ApiKey(team_id=team.id, name=name, key_prefix=prefix, key_hash=digest))
             issued.append((name, token))
+
+        globex = Organization(name="globex")
+        session.add(globex)
+        await session.flush()
+        globex_team = Team(org_id=globex.id, name="external")
+        session.add(globex_team)
+        await session.flush()
+        token, digest, prefix = generate_key()
+        session.add(ApiKey(team_id=globex_team.id, name="globex-main", key_prefix=prefix, key_hash=digest))
+        issued.append(("globex-main", token))
 
         await session.commit()
 

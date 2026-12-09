@@ -25,7 +25,14 @@ from app.errors import (
     should_retry_status,
 )
 from app.observability import log_event
-from app.providers.base import ChatRequest, Timeouts, UpstreamTimeout, UpstreamUnavailable, Usage
+from app.providers.base import (
+    ChatRequest,
+    ProviderAdapter,
+    Timeouts,
+    UpstreamTimeout,
+    UpstreamUnavailable,
+    Usage,
+)
 from app.providers.registry import UnknownProvider, get_adapter
 from app.providers.transport import Transport, UpstreamResponse
 from app.routing.selector import Candidate, NoCandidate, pick
@@ -127,11 +134,16 @@ def to_chat_request(body: ChatCompletionBody) -> ChatRequest:
 
 def timeouts_for(raw: dict[str, object], settings: Settings) -> Timeouts:
     return Timeouts(
-        connect_s=float(raw.get("connect_ms", settings.connect_timeout_ms)) / 1000,
-        ttfb_s=float(raw.get("ttfb_ms", settings.ttfb_timeout_ms)) / 1000,
-        idle_s=float(raw.get("idle_ms", settings.idle_timeout_ms)) / 1000,
-        total_s=float(raw.get("total_ms", settings.total_timeout_ms)) / 1000,
+        connect_s=_seconds(raw, "connect_ms", settings.connect_timeout_ms),
+        ttfb_s=_seconds(raw, "ttfb_ms", settings.ttfb_timeout_ms),
+        idle_s=_seconds(raw, "idle_ms", settings.idle_timeout_ms),
+        total_s=_seconds(raw, "total_ms", settings.total_timeout_ms),
     )
+
+
+def _seconds(raw: dict[str, object], key: str, fallback_ms: int) -> float:
+    value = raw.get(key, fallback_ms)
+    return float(value) / 1000 if isinstance(value, int | float) else fallback_ms / 1000
 
 
 def message_from_payload(raw: bytes) -> str:
@@ -202,11 +214,19 @@ def record(
 async def resolve_target(
     session: AsyncSession, principal: Principal, model: str
 ) -> tuple[repos.ModelAliasRow, list[repos.DeploymentRow], Price | None]:
-    alias = await repos.resolve_org_alias(session, principal.org_id, model)
+    try:
+        alias = await repos.resolve_org_alias(session, principal.org_id, model)
+    except repos.AliasNotFound as exc:
+        raise GatewayError(ErrorCode.model_not_found, f"model {model!r} not found") from exc
+
     if not await repos.team_can_access(session, principal.team_id, alias.id):
         raise GatewayError(ErrorCode.model_not_allowed, f"team is not allowed to use {model!r}")
 
-    deployments = await repos.load_deployments(session, alias.id, principal.org_id)
+    try:
+        deployments = await repos.load_deployments(session, alias.id, principal.org_id)
+    except repos.NoDeployment as exc:
+        raise GatewayError(ErrorCode.no_healthy_deployment, f"no healthy deployment for {model!r}") from exc
+
     first = deployments[0]
     price = await repos.resolve_price(session, first.provider, first.upstream_model)
     return alias, deployments, price
@@ -403,7 +423,7 @@ async def complete_response(
     return JSONResponse(content=payload)
 
 
-def usage_of(adapter: Any, payload: Any, chat_request: ChatRequest) -> Usage:
+def usage_of(adapter: ProviderAdapter, payload: Any, chat_request: ChatRequest) -> Usage:
     raw = payload.get("usage") if isinstance(payload, dict) else None
     if isinstance(raw, dict):
         return adapter.normalize_usage(raw)

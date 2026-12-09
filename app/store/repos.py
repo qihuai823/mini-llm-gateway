@@ -32,6 +32,9 @@ class DeploymentRow:
     max_concurrency: int
 
 
+ModelAliasRow = ModelAlias
+
+
 class AliasNotFound(Exception):
     pass
 

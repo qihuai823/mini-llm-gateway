@@ -33,6 +33,7 @@ BEHAVIORS: dict[str, MockBehavior] = {
     "server-error": MockBehavior(status=500),
     "empty": MockBehavior(empty_body=True),
     "bad-json": MockBehavior(invalid_json=True),
+    "no-usage": MockBehavior(drop_usage=True),
 }
 
 
@@ -82,7 +83,7 @@ def _frame(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
 
 
-def stream_frames(delay_ms: int = 0) -> list[str]:
+def stream_frames(delay_ms: int = 0, *, include_usage: bool = True) -> list[str]:
     frames = [
         _frame(
             {
@@ -94,6 +95,7 @@ def stream_frames(delay_ms: int = 0) -> list[str]:
         for word in STREAM_WORDS
     ]
     frames.append(_frame({"id": "chatcmpl-mock", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
-    frames.append(_frame({"id": "chatcmpl-mock", "choices": [], "usage": DEFAULT_BODY["usage"]}))
+    if include_usage:
+        frames.append(_frame({"id": "chatcmpl-mock", "choices": [], "usage": DEFAULT_BODY["usage"]}))
     frames.append("data: [DONE]\n\n")
     return frames

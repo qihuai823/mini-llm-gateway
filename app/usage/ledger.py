@@ -111,13 +111,25 @@ class SpendLedger:
             batch = self._buffer[: self._batch_size]
             self._buffer = self._buffer[self._batch_size :]
 
+        rows = [entry.to_row() for entry in batch]
         try:
             async with self._sessionmaker() as session:
-                await session.execute(insert(SpendLog), [entry.to_row() for entry in batch])
+                await session.execute(insert(SpendLog), rows)
                 await session.commit()
         except Exception as exc:
-            self.dropped += len(batch)
-            log_event("ledger.flush_failed", rows=len(batch), dropped_total=self.dropped, error=str(exc)[:200])
+            log_event("ledger.batch_failed", rows=len(rows), error=str(exc)[:200])
+            await self._insert_one_by_one(rows)
+
+    async def _insert_one_by_one(self, rows: list[dict[str, Any]]) -> None:
+        """A single bad row must not take the rest of the batch down with it."""
+        for row in rows:
+            try:
+                async with self._sessionmaker() as session:
+                    await session.execute(insert(SpendLog), [row])
+                    await session.commit()
+            except Exception as exc:
+                self.dropped += 1
+                log_event("ledger.row_dropped", dropped_total=self.dropped, error=str(exc)[:200])
 
 
 _ledger: SpendLedger | None = None

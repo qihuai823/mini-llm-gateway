@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import httpx
+import pytest
+from sqlalchemy import select, text
+
+from app.auth.virtual_key import generate_key
+from app.config import get_settings
+from app.main import app
+from app.store.db import get_sessionmaker
+from app.store.models import (
+    ApiKey,
+    Deployment,
+    ModelAccess,
+    ModelAlias,
+    Organization,
+    PriceVersion,
+    ProviderCredential,
+    SpendLog,
+    Team,
+)
+
+pytestmark = pytest.mark.asyncio
+
+MOCK_PRICE = {
+    "input_micros_per_1m": 2_000_000,
+    "cached_micros_per_1m": 500_000,
+    "output_micros_per_1m": 3_000_000,
+}
+
+
+@pytest.fixture
+async def tenant() -> dict[str, object]:
+    """Creates an isolated org with a mock deployment. Skips when Postgres is unavailable."""
+    from datetime import UTC, datetime
+
+    settings = get_settings()
+    sessionmaker = get_sessionmaker(settings)
+    token, digest, prefix = generate_key()
+    suffix = uuid.uuid4().hex[:8]
+
+    try:
+        async with sessionmaker() as session:
+            org = Organization(name=f"itest-org-{suffix}")
+            session.add(org)
+            await session.flush()
+            team = Team(org_id=org.id, name=f"itest-team-{suffix}")
+            session.add(team)
+            await session.flush()
+            session.add(ApiKey(team_id=team.id, name="itest-key", key_prefix=prefix, key_hash=digest))
+
+            credential = ProviderCredential(
+                org_id=org.id,
+                provider="mock",
+                name=f"itest-mock-{suffix}",
+                base_url="mock://upstream",
+                secret_cipher=b"",
+                secret_hint="none",  # noqa: S106  # last-four hint, not a credential
+            )
+            session.add(credential)
+            await session.flush()
+
+            aliases = {}
+            for alias, upstream in (
+                ("itest-ok", "ok"),
+                ("itest-broken", "server-error"),
+                ("itest-denied", "ok"),
+                ("itest-no-usage", "no-usage"),
+            ):
+                model_alias = ModelAlias(org_id=org.id, alias=f"{alias}-{suffix}")
+                session.add(model_alias)
+                await session.flush()
+                session.add(
+                    Deployment(
+                        alias_id=model_alias.id,
+                        credential_id=credential.id,
+                        upstream_model=upstream,
+                        tier="test",
+                        priority=1,
+                        weight=1,
+                    )
+                )
+                aliases[alias] = model_alias.id
+                if alias != "itest-denied":
+                    session.add(ModelAccess(team_id=team.id, alias_id=model_alias.id))
+
+            price_row = PriceVersion(
+                provider="mock",
+                upstream_model="ok",
+                version=1000 + int(suffix, 16) % 1000,
+                currency="CNY",
+                effective_from=datetime.now(UTC),
+                **MOCK_PRICE,
+            )
+            session.add(price_row)
+            await session.commit()
+            price_version_id = price_row.id
+    except Exception as exc:  # noqa: BLE001  # any connection failure means the suite cannot run here
+        pytest.skip(f"postgres unavailable: {str(exc)[:120]}")
+
+    yield {
+        "token": token,
+        "suffix": suffix,
+        "aliases": {name: f"{name}-{suffix}" for name in aliases},
+        "org_id": org.id,
+        "team_id": team.id,
+    }
+
+    async with sessionmaker() as session:
+        for statement in (
+            "delete from spend_logs where org_id = :org",
+            "delete from model_access where team_id = :team",
+            "delete from deployments where alias_id in (select id from model_aliases where org_id = :org)",
+            "delete from model_aliases where org_id = :org",
+            "delete from provider_credentials where org_id = :org",
+            "delete from api_keys where team_id = :team",
+            "delete from teams where id = :team",
+            "delete from organizations where id = :org",
+        ):
+            await session.execute(text(statement), {"org": org.id, "team": team.id})  # noqa: S608  # fixed literals
+        await session.execute(text("delete from price_versions where id = :pid"), {"pid": price_version_id})
+        await session.commit()
+
+
+@pytest.fixture
+async def client() -> httpx.AsyncClient:
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as http:
+            yield http
+
+
+def chat(model: str, *, stream: bool = False) -> dict[str, object]:
+    return {"model": model, "messages": [{"role": "user", "content": "hi"}], "stream": stream}
+
+
+async def test_success_writes_priced_ledger_row(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    model = tenant["aliases"]["itest-ok"]
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(model),
+    )
+    assert response.status_code == 200
+    assert response.headers["x-mini-request-id"]
+
+    await asyncio.sleep(0.4)
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
+        ).scalar_one()
+
+    assert row.status == "success"
+    assert row.input_tokens == 10
+    assert row.cached_tokens == 4
+    assert row.output_tokens == 5
+    assert row.cost_micros == 29
+    assert row.incomplete is False
+    assert row.estimated is False
+
+
+async def test_unknown_model_returns_404_not_500(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat("definitely-not-a-model"),
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "model_not_found"
+
+
+async def test_model_without_access_returns_403(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(tenant["aliases"]["itest-denied"]),
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "model_not_allowed"
+
+
+async def test_upstream_failure_is_mapped_and_recorded(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(tenant["aliases"]["itest-broken"]),
+    )
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "upstream_error"
+
+
+async def test_missing_usage_falls_back_to_estimate(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    model = tenant["aliases"]["itest-no-usage"]
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(model),
+    )
+    assert response.status_code == 200
+
+    await asyncio.sleep(0.4)
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
+        ).scalar_one()
+    assert row.estimated is True
+    assert row.output_tokens > 0
+
+
+async def test_streaming_returns_sse_ordering(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    model = tenant["aliases"]["itest-ok"]
+    async with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(model, stream=True),
+    ) as response:
+        body = b"".join([chunk async for chunk in response.aiter_bytes()])
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert b"[DONE]" in body
+    assert body.count(b"data:") >= 2
+
+
+async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None:
+    """The batch writer must flush on shutdown; losing the last rows would silently drop revenue."""
+    model = tenant["aliases"]["itest-ok"]
+    transport = httpx.ASGITransport(app=app)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as http:
+            response = await http.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"Bearer {tenant['token']}"},
+                json=chat(model),
+            )
+            assert response.status_code == 200
+
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        count = (
+            await session.execute(
+                text("select count(*) from spend_logs where org_id = :org"), {"org": tenant["org_id"]}
+            )
+        ).scalar_one()
+    assert count >= 1

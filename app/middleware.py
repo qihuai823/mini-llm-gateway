@@ -16,12 +16,8 @@ RESPONSE_ID_HEADER = b"x-mini-request-id"
 
 
 def _request_id_of(headers: Headers) -> uuid.UUID:
-    raw = headers.get(REQUEST_ID_HEADER)
-    if raw:
-        try:
-            return uuid.UUID(raw)
-        except ValueError:
-            pass
+    # Client supplied ids are not adopted: the ledger keys on this value, so letting
+    # a caller pick it would let them collide with, or suppress, someone else's row.
     return uuid.uuid4()
 
 

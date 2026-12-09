@@ -42,6 +42,7 @@ class MockBehavior:
     delay_ms: int = 0
     empty_body: bool = False
     invalid_json: bool = False
+    drop_usage: bool = False
 
 
 @dataclass(frozen=True, slots=True)

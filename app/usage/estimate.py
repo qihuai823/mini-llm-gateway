@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from math import ceil
 
 
@@ -12,7 +13,7 @@ def estimate_tokens(text: str) -> int:
     return max(1, ceil(ascii_chars / 4) + ceil(wide_chars / 1.5))
 
 
-def estimate_messages_tokens(messages: list[dict[str, object]] | tuple[dict[str, object], ...]) -> int:
+def estimate_messages_tokens(messages: Sequence[Mapping[str, object]]) -> int:
     total = 0
     for message in messages:
         content = message.get("content")

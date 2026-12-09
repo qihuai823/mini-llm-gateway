@@ -47,10 +47,16 @@ class Transport:
         if call.mock is not None:
             return await _simulate(call.mock)
 
-        request = self._client.build_request("POST", call.url, headers=dict(call.headers), json=dict(call.json_body))
+        request = self._client.build_request(
+            "POST",
+            call.url,
+            headers=dict(call.headers),
+            json=dict(call.json_body),
+            timeout=build_http_timeout(timeouts),
+        )
         try:
             async with asyncio.timeout(timeouts.total_s):
-                response = await self._client.send(request, timeout=build_http_timeout(timeouts))
+                response = await self._client.send(request)
                 body = await response.aread()
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise UpstreamTimeout(str(exc)) from exc
@@ -63,9 +69,15 @@ class Transport:
         if call.mock is not None:
             return _simulate_stream(call.mock)
 
-        request = self._client.build_request("POST", call.url, headers=dict(call.headers), json=dict(call.json_body))
+        request = self._client.build_request(
+            "POST",
+            call.url,
+            headers=dict(call.headers),
+            json=dict(call.json_body),
+            timeout=build_http_timeout(timeouts),
+        )
         try:
-            response = await self._client.send(request, stream=True, timeout=build_http_timeout(timeouts))
+            response = await self._client.send(request, stream=True)
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise UpstreamTimeout(str(exc)) from exc
         except httpx.HTTPError as exc:
@@ -106,7 +118,10 @@ async def _simulate(behavior: MockBehavior) -> UpstreamResponse:
         return UpstreamResponse(status=behavior.status, body=b"", headers={})
     if behavior.invalid_json:
         return UpstreamResponse(status=behavior.status, body=b"{not json", headers={})
-    return UpstreamResponse(status=behavior.status, body=json.dumps(DEFAULT_BODY).encode(), headers={"x-mock": "1"})
+    payload = dict(DEFAULT_BODY)
+    if behavior.drop_usage:
+        payload.pop("usage", None)
+    return UpstreamResponse(status=behavior.status, body=json.dumps(payload).encode(), headers={"x-mock": "1"})
 
 
 def _simulate_stream(behavior: MockBehavior) -> UpstreamStream:
@@ -114,7 +129,7 @@ def _simulate_stream(behavior: MockBehavior) -> UpstreamStream:
         body = json.dumps({"error": {"message": f"mock upstream returned {behavior.status}"}}).encode()
         return UpstreamStream(status=behavior.status, headers={}, chunks=empty_chunks(), close=noop, body=body)
 
-    frames = stream_frames(behavior.delay_ms)
+    frames = stream_frames(behavior.delay_ms, include_usage=not behavior.drop_usage)
 
     async def generator() -> AsyncIterator[str]:
         for frame in frames:
