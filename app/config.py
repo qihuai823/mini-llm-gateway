@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     max_reserve_micros: int = 5_000_000
     default_max_tokens: int = 1024
 
+    rate_limit_rpm: int = 120
+    rate_limit_window_s: int = 60
+    redis_max_connections: int = 64
+
     spend_log_batch_size: int = 100
     spend_log_flush_ms: int = 200
 

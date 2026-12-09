@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import Response
 
+from app import redis_client
 from app.config import get_settings
 from app.store import db
 
@@ -20,8 +21,14 @@ async def health() -> dict[str, str]:
 async def ready() -> Response:
     settings = get_settings()
     database_ok = await db.ping(settings)
-    payload = {"status": "ready" if database_ok else "degraded", "database": database_ok}
-    return JSONResponse(payload, status_code=200 if database_ok else 503)
+    redis_ok = await redis_client.ping(settings)
+    healthy = database_ok and redis_ok
+    payload = {
+        "status": "ready" if healthy else "degraded",
+        "database": database_ok,
+        "redis": redis_ok,
+    }
+    return JSONResponse(payload, status_code=200 if healthy else 503)
 
 
 @router.get("/metrics")

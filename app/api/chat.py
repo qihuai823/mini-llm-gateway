@@ -17,6 +17,9 @@ from app.errors import ErrorCode, GatewayError
 from app.observability import log_event
 from app.providers.base import ChatRequest
 from app.providers.registry import UnknownProvider, get_adapter
+from app.quota.budget import Reservation
+from app.quota.service import acquire as acquire_quota
+from app.quota.service import settle as settle_quota
 from app.routing.selector import Candidate, NoCandidate, pick
 from app.schemas.chat import ChatCompletionBody, parse_body, read_json, to_chat_request
 from app.services.chat import call_upstream, estimated_usage, extracted_text, resolve_target, usage_of
@@ -81,6 +84,20 @@ async def chat_completions(request: Request) -> Response:
             )
             raise
 
+        try:
+            reservation = await acquire_quota(session, settings, principal, chat_request, price)
+        except GatewayError as exc:
+            record(
+                request_id,
+                principal,
+                status="rejected",
+                alias=body.model,
+                http_status=exc.http_status,
+                error_code=exc.code,
+                started=started,
+            )
+            raise
+
     candidates = [Candidate(row.deployment_id, row.priority, row.weight) for row in deployments]
     by_id = {row.deployment_id: row for row in deployments}
     try:
@@ -118,12 +135,13 @@ async def chat_completions(request: Request) -> Response:
     try:
         if body.stream:
             return await stream_response(
-                request, settings, request_id, principal, body, chat_request, row, price, started
+                request, settings, request_id, principal, body, chat_request, row, price, started, reservation
             )
         return await complete_response(
-            request, settings, request_id, principal, body, chat_request, row, price, started
+            request, settings, request_id, principal, body, chat_request, row, price, started, reservation
         )
     except GatewayError as exc:
+        await settle_quota(settings, reservation, 0)
         record(
             request_id,
             principal,
@@ -149,6 +167,7 @@ async def complete_response(
     row: repos.DeploymentRow,
     price: Price | None,
     started: float,
+    reservation: Reservation | None,
 ) -> Response:
     response, attempts = await call_upstream(request, settings, row, chat_request)
 
@@ -162,7 +181,7 @@ async def complete_response(
     fallback = estimated_usage(chat_request, extracted_text(payload))
     usage = usage_of(adapter, payload, fallback)
 
-    record(
+    cost_micros = record(
         request_id,
         principal,
         status="success",
@@ -174,6 +193,7 @@ async def complete_response(
         price=price,
         started=started,
     )
+    await settle_quota(settings, reservation, cost_micros)
     log_event(
         "chat.completed",
         team_id=principal.team_id,

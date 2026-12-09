@@ -29,7 +29,7 @@ def record(
     incomplete: bool = False,
     ttft_ms: int | None = None,
     started: float | None = None,
-) -> None:
+) -> int:
     cost = compute_cost_micros(usage, price) if usage is not None and price is not None else 0
     if usage is not None and price is None:
         log_event("pricing_missing", alias=alias, provider=row.provider if row else None)
@@ -64,3 +64,4 @@ def record(
             latency_ms=int((time.perf_counter() - started) * 1000) if started else None,
         )
     )
+    return cost

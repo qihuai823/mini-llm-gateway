@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -8,11 +9,14 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app import redis_client as redis
 from app.api import chat, health
 from app.config import Settings, get_settings
 from app.errors import ErrorCode, GatewayError
 from app.middleware import RequestContextMiddleware
 from app.observability import configure_logging, log_event, request_id_var
+from app.quota.budget import sweep_expired_tickets, utc_now
+from app.redis_client import get_redis
 from app.store import db
 from app.usage.ledger import get_ledger, stop_ledger
 
@@ -33,12 +37,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
     app.state.http = build_http_client(settings)
     get_ledger(settings).start()
+    sweeper = asyncio.create_task(_sweep_reservations(settings))
     try:
         yield
     finally:
+        sweeper.cancel()
         await stop_ledger()
         await app.state.http.aclose()
+        await redis.close()
         await db.dispose()
+
+
+async def _sweep_reservations(settings: Settings) -> None:
+    while True:
+        await asyncio.sleep(settings.budget_window_sweep_interval_s)
+        try:
+            released = await sweep_expired_tickets(get_redis(settings), utc_now())
+            if released:
+                log_event("quota.tickets_released", count=released)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001  # a failed sweep is retried on the next tick
+            log_event("quota.sweep_failed", error=str(exc)[:200])
 
 
 def create_app() -> FastAPI:

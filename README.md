@@ -30,7 +30,7 @@ curl localhost:8080/health
 | M0 | DeepSeek 8 项行为实测 | 完成（见 `docs/DEEPSEEK_VERIFIED.md`） |
 | M1 | 骨架 / 建表 / adapter / 鉴权 / 非流式打通 | 完成 |
 | M2 | 流式 + 计费 + 账本 | 完成 |
-| M3 | 预算 + 限流 | 未开始 |
+| M3 | 预算 + 限流 | 完成 |
 | M4 | 路由 + 断路器 | 未开始 |
 | M5 | 压测 + 对账 + 文档 | 未开始 |
 
@@ -45,6 +45,10 @@ curl localhost:8080/health
 - 计费：`cached ⊆ input`、`reasoning ⊆ output` 两条不变量，整数微元，向上取整到微元
 - 账本：全量记录（success / failed / rejected），批量异步落库，含 TTFT 与延迟
 - 上游容错：连接失败/超时重试、429 短退避重试、错误映射、错误消息清洗
+- **预算**：Redis Lua 原子预扣，Lua 内完成读-比较-扣减；结算时按实际金额退款；窗口由 `reset_at` 决定
+- **限流**：按 key 的固定窗口 RPM，拒绝不排队
+- **降级**：Redis 不可用时退回账本直查（慢但正确），预算计数可从 `spend_logs` 幂等重建
+- 过期预扣自动回收（后台清扫），进程崩溃不会永久锁死配额
 - 错误码体系：统一 OpenAI 兼容响应体，provider 覆盖映射，重试判定单一入口
 - SSRF 防护：协议、私网、环回、链路本地、URL 内嵌凭证
 - 请求上下文：request_id 贯穿、响应头回带、结构化日志、1MB 请求体上限
@@ -52,13 +56,13 @@ curl localhost:8080/health
 
 ## 尚未实现
 
-预算预扣与限流（Redis Lua）、断路器三态、管理面 API。这些是 M3–M4 的内容。
+断路器三态、管理面 API、压测与对账脚本。这些是 M4–M5 的内容。
 
 ## 开发
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 77 passed（含 10 个真连库的集成测试）
+python -m pytest -q        # 91 passed（含真连 Postgres + Redis 的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为
@@ -73,6 +77,7 @@ app/schemas/    请求校验
 app/routing/    选路策略
 app/providers/  适配器 + 传输层
 app/usage/      计费、账本、估算
+app/quota/      预算预扣、限流、窗口计算、Lua 脚本
 app/stream/     SSE 解析与中继
 app/store/      ORM 与仓储
 ```
@@ -84,11 +89,14 @@ app/store/      ORM 与仓储
 ```
 200  正常请求 / 流式请求        → 账本 cost_micros=29，流式 TTFT 有值
 200  真实 DeepSeek             → 账单 265 微元，与纸面计算一致
+429  预算耗尽                   → budget_exceeded；3 次调用花掉 87 微元后第 4 次被拒
 429  上游限流                   → upstream_rate_limited，账本 status=failed
 403  无模型权限                 → model_not_allowed，账本 status=rejected
 404  模型不存在 / 跨租户别名    → 账本 status=rejected
-413  请求体超限                 → payload_too_large，不落账
+413  请求体超限（含 chunked）    → payload_too_large，不落账
 ```
+
+预算对账：删掉 Redis 里的 spent 键后，从账本重建得到 87 微元，与 `spend_logs` 汇总完全一致。
 
 ## 已知限制
 

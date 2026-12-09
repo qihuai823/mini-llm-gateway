@@ -7,12 +7,14 @@ from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
 from app.auth.virtual_key import Principal
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.errors import ErrorCode, GatewayError, map_upstream, scrub_upstream_message
 from app.observability import log_event
 from app.providers.base import ChatRequest, ProviderAdapter, UpstreamTimeout, UpstreamUnavailable
 from app.providers.registry import get_adapter
 from app.providers.transport import Transport, UpstreamStream
+from app.quota.budget import Reservation
+from app.quota.service import settle as settle_quota
 from app.schemas.chat import ChatCompletionBody
 from app.services.chat import build_call, estimated_usage, message_from_payload, timeouts_for
 from app.services.ledger_writer import record
@@ -31,6 +33,7 @@ async def stream_response(
     row: repos.DeploymentRow,
     price: Price | None,
     started: float,
+    reservation: Reservation | None = None,
 ) -> Response:
     call = build_call(settings, row, chat_request)
     transport = Transport(request.app.state.http)
@@ -66,7 +69,9 @@ async def stream_response(
             async for chunk in relay(upstream.chunks, request, started, state):
                 yield chunk
         finally:
-            await _finish(upstream, adapter, state, chat_request, request_id, principal, body, row, price, started)
+            await _finish(
+                upstream, adapter, state, chat_request, request_id, principal, body, row, price, started, reservation
+            )
 
     return StreamingResponse(
         generate(),
@@ -86,6 +91,7 @@ async def _finish(
     row: repos.DeploymentRow,
     price: Price | None,
     started: float,
+    reservation: Reservation | None,
 ) -> None:
     try:
         await upstream.close()
@@ -95,7 +101,7 @@ async def _finish(
     usage = (
         adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
     )
-    record(
+    cost_micros = record(
         request_id,
         principal,
         status="cancelled" if state.aborted else "success",
@@ -110,6 +116,7 @@ async def _finish(
         ttft_ms=state.ttft_ms,
         started=started,
     )
+    await settle_quota(get_settings(), reservation, cost_micros)
     log_event(
         "chat.stream_finished",
         team_id=principal.team_id,
