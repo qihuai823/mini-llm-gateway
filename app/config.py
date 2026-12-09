@@ -46,3 +46,20 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def read_dotenv(path: str = ".env") -> dict[str, str]:
+    """Provider credentials are not MINI_GW_ prefixed, so scripts read .env directly."""
+    from pathlib import Path
+
+    file = Path(path)
+    if not file.exists():
+        return {}
+    values: dict[str, str] = {}
+    for line in file.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, value = stripped.partition("=")
+        values[key.strip()] = value.strip()
+    return values

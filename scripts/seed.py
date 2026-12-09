@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, select
 
 from app.auth.virtual_key import generate_key
-from app.config import get_settings
+from app.config import get_settings, read_dotenv
 from app.crypto import encrypt
 from app.store import db
 from app.store.models import (
@@ -24,13 +24,15 @@ from app.store.models import (
 )
 
 DEEPSEEK_PRICES = {
-    "deepseek-chat": {
+    # Placeholder rates. The live /models endpoint reports deepseek-flash and deepseek-v4-pro;
+    # prices must be filled from the vendor pricing page before any cost number is trusted.
+    "deepseek-flash": {
         "input_micros_per_1m": 2_000_000,
         "cached_micros_per_1m": 500_000,
         "output_micros_per_1m": 3_000_000,
-        "reasoning_micros_per_1m": None,
+        "reasoning_micros_per_1m": 3_000_000,
     },
-    "deepseek-reasoner": {
+    "deepseek-v4-pro": {
         "input_micros_per_1m": 4_000_000,
         "cached_micros_per_1m": 1_000_000,
         "output_micros_per_1m": 16_000_000,
@@ -46,6 +48,7 @@ def next_utc_midnight(now: datetime | None = None) -> datetime:
 
 async def main(force: bool = False) -> None:
     settings = get_settings()
+    provider_env = {**read_dotenv(), **os.environ}
     sessionmaker = db.get_sessionmaker(settings)
 
     async with sessionmaker() as session:
@@ -90,9 +93,11 @@ async def main(force: bool = False) -> None:
         await session.flush()
         by_alias = {alias.alias: alias for alias in aliases}
 
-        primary_key = os.environ.get("DEEPSEEK_API_KEY_PRIMARY", "placeholder-not-a-real-key")
-        backup_key = os.environ.get("DEEPSEEK_API_KEY_BACKUP", "placeholder-not-a-real-key")
-        deepseek_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+        primary_key = provider_env.get("DEEPSEEK_API_KEY_PRIMARY", "placeholder-not-a-real-key")
+        backup_key = provider_env.get("DEEPSEEK_API_KEY_SECONDARY") or provider_env.get(
+            "DEEPSEEK_API_KEY_BACKUP", "placeholder-not-a-real-key"
+        )
+        deepseek_url = provider_env.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 
         credentials = [
             ProviderCredential(
@@ -128,7 +133,7 @@ async def main(force: bool = False) -> None:
             Deployment(
                 alias_id=by_alias["chat-fast"].id,
                 credential_id=primary.id,
-                upstream_model="deepseek-chat",
+                upstream_model="deepseek-flash",
                 tier="standard",
                 priority=1,
                 weight=1,
@@ -136,7 +141,7 @@ async def main(force: bool = False) -> None:
             Deployment(
                 alias_id=by_alias["chat-fast"].id,
                 credential_id=backup.id,
-                upstream_model="deepseek-chat",
+                upstream_model="deepseek-flash",
                 tier="standard",
                 priority=2,
                 weight=1,
@@ -144,7 +149,7 @@ async def main(force: bool = False) -> None:
             Deployment(
                 alias_id=by_alias["chat-think"].id,
                 credential_id=primary.id,
-                upstream_model="deepseek-reasoner",
+                upstream_model="deepseek-v4-pro",
                 tier="reasoning",
                 priority=1,
                 weight=1,

@@ -42,7 +42,13 @@ class DeepSeekAdapter:
 
     def normalize_usage(self, raw: Mapping[str, Any]) -> Usage:
         input_tokens = _as_int(raw.get("prompt_tokens"))
-        cached_tokens = min(_as_int(raw.get("prompt_cache_hit_tokens")), input_tokens)
+        # Verified against the live API (docs/fixtures/deepseek/v2_cache_fields.json):
+        # prompt_cache_hit_tokens is a subset of prompt_tokens, and hit + miss == prompt_tokens.
+        # prompt_tokens_details.cached_tokens carries the same number, so either can be read.
+        prompt_details = raw.get("prompt_tokens_details")
+        cached_from_details = prompt_details.get("cached_tokens") if isinstance(prompt_details, Mapping) else None
+        cached_raw = raw.get("prompt_cache_hit_tokens")
+        cached_tokens = min(_as_int(cached_raw if cached_raw is not None else cached_from_details), input_tokens)
         output_tokens = _as_int(raw.get("completion_tokens"))
         details = raw.get("completion_tokens_details")
         reasoning_raw = details.get("reasoning_tokens") if isinstance(details, Mapping) else None

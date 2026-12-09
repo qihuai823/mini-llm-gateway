@@ -1,0 +1,22 @@
+{
+  "first": {
+    "prompt_tokens": 1089,
+    "completion_tokens": 1,
+    "total_tokens": 1090,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 1089
+  },
+  "second": {
+    "prompt_tokens": 1089,
+    "completion_tokens": 1,
+    "total_tokens": 1090,
+    "prompt_tokens_details": {
+      "cached_tokens": 896
+    },
+    "prompt_cache_hit_tokens": 896,
+    "prompt_cache_miss_tokens": 193
+  }
+}

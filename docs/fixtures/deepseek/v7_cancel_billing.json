@@ -1,0 +1,25 @@
+{
+  "before": {
+    "is_available": true,
+    "balance_infos": [
+      {
+        "currency": "CNY",
+        "total_balance": "5.06",
+        "granted_balance": "0.00",
+        "topped_up_balance": "5.06"
+      }
+    ]
+  },
+  "after": {
+    "is_available": true,
+    "balance_infos": [
+      {
+        "currency": "CNY",
+        "total_balance": "5.02",
+        "granted_balance": "0.00",
+        "topped_up_balance": "5.02"
+      }
+    ]
+  },
+  "chunks_received": 13
+}

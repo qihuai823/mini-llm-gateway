@@ -27,7 +27,7 @@ curl localhost:8080/health
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | DeepSeek 8 项行为实测 | 待做（需要真实 key） |
+| M0 | DeepSeek 8 项行为实测 | 完成（见 `docs/DEEPSEEK_VERIFIED.md`） |
 | M1 | 骨架 / 建表 / adapter / 鉴权 / 非流式打通 | 完成 |
 | M2 | 流式 + 计费 + 账本 | 完成 |
 | M3 | 预算 + 限流 | 未开始 |
@@ -58,19 +58,29 @@ curl localhost:8080/health
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 68 passed
+python -m pytest -q        # 75 passed（含 7 个真连库的集成测试）
 python -m ruff check .     # All checks passed
+python -m mypy app         # Success: no issues found
+python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为
 ```
 
 ## 验证过的路径
 
 ```
 200  正常请求 / 流式请求        → 账本 cost_micros=29，流式 TTFT 有值
+200  真实 DeepSeek             → 账单 265 微元，与纸面计算一致
 429  上游限流                   → upstream_rate_limited，账本 status=failed
 403  无模型权限                 → model_not_allowed，账本 status=rejected
-404  模型不存在                 → 账本 status=rejected
-400  流式请求上游失败           → 返回 JSON 错误而不是断掉的流
+404  模型不存在 / 跨租户别名    → 账本 status=rejected
+413  请求体超限                 → payload_too_large，不落账
 ```
+
+## 已知限制
+
+- **客户端断开不省钱**：实测取消后上游仍在计费（余额 5.06 → 5.02）。取消只释放连接，真正的成本控制靠预算与 `max_tokens`。
+- **价格表是占位符**：`scripts/seed.py` 里的单价是假的，任何成本数字在替换成厂商真实价目之前都不能采信。
+- **429 的 `Retry-After` 未验证**：没有主动压测上游，重试策略按保守假设实现。
+- **网关自带 request id**：不采用客户端传入的 `x-request-id`，避免调用方影响账本主键。
 
 ## 约定
 

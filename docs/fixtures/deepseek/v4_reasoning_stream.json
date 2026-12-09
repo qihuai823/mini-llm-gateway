@@ -1,0 +1,9 @@
+{
+  "delta_keys": [
+    "role",
+    "content",
+    "reasoning_content"
+  ],
+  "reasoning_chars": 68,
+  "content_chars": 1
+}

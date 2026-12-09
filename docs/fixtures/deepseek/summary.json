@@ -1,0 +1,97 @@
+{
+  "v0_models": {
+    "status": 200,
+    "models": [
+      "deepseek-flash",
+      "deepseek-v4-pro"
+    ]
+  },
+  "v1_stream_usage": {
+    "status": 200,
+    "events": 9,
+    "usage_returned": true,
+    "usage_is_last": true,
+    "ttfb_ms": 147,
+    "usage": {
+      "prompt_tokens": 6,
+      "completion_tokens": 8,
+      "total_tokens": 14,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 6
+    }
+  },
+  "v2_cache_fields": {
+    "prompt_tokens": 1089,
+    "cache_hit": 896,
+    "cache_miss": 193,
+    "hit_is_subset_of_prompt": true,
+    "hit_plus_miss_equals_prompt": true,
+    "usage_keys": [
+      "completion_tokens",
+      "prompt_cache_hit_tokens",
+      "prompt_cache_miss_tokens",
+      "prompt_tokens",
+      "prompt_tokens_details",
+      "total_tokens"
+    ]
+  },
+  "v3_reasoning_usage": {
+    "status": 200,
+    "completion_tokens": 31,
+    "reasoning_tokens": 29,
+    "reasoning_is_subset_of_completion": true,
+    "has_reasoning_content_field": true,
+    "usage_keys": [
+      "completion_tokens",
+      "completion_tokens_details",
+      "prompt_cache_hit_tokens",
+      "prompt_cache_miss_tokens",
+      "prompt_tokens",
+      "prompt_tokens_details",
+      "total_tokens"
+    ]
+  },
+  "v4_reasoning_stream": {
+    "status": 200,
+    "delta_fields": [
+      "role",
+      "content",
+      "reasoning_content"
+    ],
+    "has_reasoning_content": true,
+    "reasoning_chars": 68,
+    "content_chars": 1
+  },
+  "v5_errors": {
+    "bad_key_status": 401,
+    "bad_key_code": "authentication_error",
+    "bad_model_status": 400,
+    "bad_model_code": "invalid_request_error",
+    "bad_body_status": 422,
+    "bad_body_code": "invalid_request_error",
+    "retry_after_header": null
+  },
+  "v6_balance": {
+    "status": 200,
+    "body": {
+      "is_available": true,
+      "balance_infos": [
+        {
+          "currency": "CNY",
+          "total_balance": "5.06",
+          "granted_balance": "0.00",
+          "topped_up_balance": "5.06"
+        }
+      ]
+    }
+  },
+  "v7_cancel_billing": {
+    "chunks_before_cancel": 13,
+    "before": "5.06",
+    "after": "5.02",
+    "changed": true
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "id": "8cd21205-23f5-4a10-8a4c-b753e7d71faf",
+  "object": "chat.completion",
+  "created": 1796842147,
+  "model": "deepseek-flash",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "2",
+        "reasoning_content": "We need answer only digit Chinese? User asks 1+1 equals? only answer number. Need output 2. Ensure no extra. \n"
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 40,
+    "completion_tokens": 31,
+    "total_tokens": 71,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 29
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 40
+  },
+  "system_fingerprint": "bc19ba97cbe016479903222bb1578db6"
+}
