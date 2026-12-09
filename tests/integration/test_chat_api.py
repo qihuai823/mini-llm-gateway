@@ -12,6 +12,7 @@ import app.services.ledger_writer as ledger_writer
 from app.auth.virtual_key import generate_key
 from app.config import get_settings
 from app.main import app
+from app.store import db
 from app.store.db import get_sessionmaker
 from app.store.models import (
     ApiKey,
@@ -46,90 +47,90 @@ async def tenant() -> dict[str, object]:
     token, digest, prefix = generate_key()
     suffix = uuid.uuid4().hex[:8]
 
-    try:
-        async with sessionmaker() as session:
-            org = Organization(name=f"itest-org-{suffix}")
-            session.add(org)
-            await session.flush()
-            team = Team(org_id=org.id, name=f"itest-team-{suffix}")
-            session.add(team)
-            await session.flush()
-            session.add(ApiKey(team_id=team.id, name="itest-key", key_prefix=prefix, key_hash=digest))
+    if not await db.ping(settings):
+        pytest.skip("postgres unavailable")
 
-            credential = ProviderCredential(
-                org_id=org.id,
-                provider="mock",
-                name=f"itest-mock-{suffix}",
-                base_url="mock://upstream",
-                secret_cipher=b"",
-                secret_hint="none",  # noqa: S106  # last-four hint, not a credential
-            )
-            session.add(credential)
-            await session.flush()
+    async with sessionmaker() as session:
+        org = Organization(name=f"itest-org-{suffix}")
+        session.add(org)
+        await session.flush()
+        team = Team(org_id=org.id, name=f"itest-team-{suffix}")
+        session.add(team)
+        await session.flush()
+        session.add(ApiKey(team_id=team.id, name="itest-key", key_prefix=prefix, key_hash=digest))
 
-            aliases = {}
-            for alias, upstream in (
-                ("itest-ok", "ok"),
-                ("itest-broken", "server-error"),
-                ("itest-denied", "ok"),
-                ("itest-no-usage", "no-usage"),
-            ):
-                model_alias = ModelAlias(org_id=org.id, alias=f"{alias}-{suffix}")
-                session.add(model_alias)
-                await session.flush()
-                session.add(
-                    Deployment(
-                        alias_id=model_alias.id,
-                        credential_id=credential.id,
-                        upstream_model=upstream,
-                        tier="test",
-                        priority=1,
-                        weight=1,
-                    )
+        credential = ProviderCredential(
+            org_id=org.id,
+            provider="mock",
+            name=f"itest-mock-{suffix}",
+            base_url="mock://upstream",
+            secret_cipher=b"",
+            secret_hint="none",  # noqa: S106  # last-four hint, not a credential
+        )
+        session.add(credential)
+        await session.flush()
+
+        aliases = {}
+        for alias, upstream in (
+            ("itest-ok", "ok"),
+            ("itest-broken", "server-error"),
+            ("itest-denied", "ok"),
+            ("itest-no-usage", "no-usage"),
+        ):
+            model_alias = ModelAlias(org_id=org.id, alias=f"{alias}-{suffix}")
+            session.add(model_alias)
+            await session.flush()
+            session.add(
+                Deployment(
+                    alias_id=model_alias.id,
+                    credential_id=credential.id,
+                    upstream_model=upstream,
+                    tier="test",
+                    priority=1,
+                    weight=1,
                 )
-                aliases[alias] = model_alias.id
-                if alias != "itest-denied":
-                    session.add(ModelAccess(team_id=team.id, alias_id=model_alias.id))
-
-            fallback_alias = ModelAlias(org_id=org.id, alias=f"itest-fallback-{suffix}")
-            session.add(fallback_alias)
-            await session.flush()
-            session.add_all(
-                [
-                    Deployment(
-                        alias_id=fallback_alias.id,
-                        credential_id=credential.id,
-                        upstream_model="server-error",
-                        tier="test",
-                        priority=1,
-                        weight=1,
-                    ),
-                    Deployment(
-                        alias_id=fallback_alias.id,
-                        credential_id=credential.id,
-                        upstream_model="ok",
-                        tier="test",
-                        priority=2,
-                        weight=1,
-                    ),
-                ]
             )
-            session.add(ModelAccess(team_id=team.id, alias_id=fallback_alias.id))
-            aliases["itest-fallback"] = fallback_alias.id
+            aliases[alias] = model_alias.id
+            if alias != "itest-denied":
+                session.add(ModelAccess(team_id=team.id, alias_id=model_alias.id))
 
-            price_row = PriceVersion(
-                provider="mock",
-                upstream_model="ok",
-                version=1000 + int(suffix, 16) % 1000,
-                currency="CNY",
-                effective_from=datetime.now(UTC),
-                **MOCK_PRICE,
-            )
-            session.add(price_row)
-            await session.commit()
-            price_version_id = price_row.id
-    except Exception as exc:  # noqa: BLE001  # any connection failure means the suite cannot run here
-        pytest.skip(f"postgres unavailable: {str(exc)[:120]}")
+        fallback_alias = ModelAlias(org_id=org.id, alias=f"itest-fallback-{suffix}")
+        session.add(fallback_alias)
+        await session.flush()
+        session.add_all(
+            [
+                Deployment(
+                    alias_id=fallback_alias.id,
+                    credential_id=credential.id,
+                    upstream_model="server-error",
+                    tier="test",
+                    priority=1,
+                    weight=1,
+                ),
+                Deployment(
+                    alias_id=fallback_alias.id,
+                    credential_id=credential.id,
+                    upstream_model="ok",
+                    tier="test",
+                    priority=2,
+                    weight=1,
+                ),
+            ]
+        )
+        session.add(ModelAccess(team_id=team.id, alias_id=fallback_alias.id))
+        aliases["itest-fallback"] = fallback_alias.id
+
+        price_row = PriceVersion(
+            provider="mock",
+            upstream_model="ok",
+            version=1000 + int(suffix, 16) % 1000,
+            currency="CNY",
+            effective_from=datetime.now(UTC),
+            **MOCK_PRICE,
+        )
+        session.add(price_row)
+        await session.commit()
+        price_version_id = price_row.id
 
     yield {
         "token": token,

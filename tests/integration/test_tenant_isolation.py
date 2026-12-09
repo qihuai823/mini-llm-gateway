@@ -44,91 +44,88 @@ async def two_orgs() -> dict[str, object]:
     suffix = uuid.uuid4().hex[:8]
     issued: dict[str, str] = {}
 
-    try:
-        async with sessionmaker() as session:
-            for label in ("alpha", "beta"):
-                org = Organization(name=f"iso-{label}-{suffix}")
-                session.add(org)
-                await session.flush()
-                team = Team(org_id=org.id, name=f"team-{label}-{suffix}")
-                session.add(team)
-                await session.flush()
+    async with sessionmaker() as session:
+        for label in ("alpha", "beta"):
+            org = Organization(name=f"iso-{label}-{suffix}")
+            session.add(org)
+            await session.flush()
+            team = Team(org_id=org.id, name=f"team-{label}-{suffix}")
+            session.add(team)
+            await session.flush()
 
-                token, digest, prefix = generate_key()
-                session.add(ApiKey(team_id=team.id, name=f"key-{label}", key_prefix=prefix, key_hash=digest))
-                issued[label] = token
+            token, digest, prefix = generate_key()
+            session.add(ApiKey(team_id=team.id, name=f"key-{label}", key_prefix=prefix, key_hash=digest))
+            issued[label] = token
 
-                credential = ProviderCredential(
-                    org_id=org.id,
-                    provider="mock",
-                    name=f"mock-{label}-{suffix}",
-                    base_url="mock://upstream",
-                    secret_cipher=b"",
-                    secret_hint="none",  # noqa: S106  # last-four hint, not a credential
-                )
-                session.add(credential)
-                await session.flush()
-
-                for alias_name, granted in (("shared", True), ("only-alpha", label == "alpha")):
-                    alias = ModelAlias(org_id=org.id, alias=f"{alias_name}" if alias_name == "shared" else alias_name)
-                    if alias_name == "only-alpha" and label == "beta":
-                        continue
-                    session.add(alias)
-                    await session.flush()
-                    session.add(
-                        Deployment(
-                            alias_id=alias.id,
-                            credential_id=credential.id,
-                            upstream_model="ok",
-                            tier="test",
-                            priority=1,
-                            weight=1,
-                        )
-                    )
-                    if granted:
-                        session.add(ModelAccess(team_id=team.id, alias_id=alias.id))
-
-                # one alias the team can see but not use
-                if label == "alpha":
-                    blocked = ModelAlias(org_id=org.id, alias="no-access")
-                    session.add(blocked)
-                    await session.flush()
-                    session.add(
-                        Deployment(
-                            alias_id=blocked.id,
-                            credential_id=credential.id,
-                            upstream_model="ok",
-                            tier="test",
-                            priority=1,
-                            weight=1,
-                        )
-                    )
-
-            session.add(
-                PriceVersion(
-                    provider="mock",
-                    upstream_model="ok",
-                    version=2000 + int(suffix, 16) % 500,
-                    currency="CNY",
-                    input_micros_per_1m=2_000_000,
-                    cached_micros_per_1m=500_000,
-                    output_micros_per_1m=3_000_000,
-                    effective_from=datetime.now(UTC),
-                )
+            credential = ProviderCredential(
+                org_id=org.id,
+                provider="mock",
+                name=f"mock-{label}-{suffix}",
+                base_url="mock://upstream",
+                secret_cipher=b"",
+                secret_hint="none",  # noqa: S106  # last-four hint, not a credential
             )
-            await session.commit()
+            session.add(credential)
+            await session.flush()
 
-            org_ids = {
-                row[0]: row[1]
-                for row in (
-                    await session.execute(
-                        text("select name, id from organizations where name like :pattern"),
-                        {"pattern": f"iso-%-{suffix}"},
+            for alias_name, granted in (("shared", True), ("only-alpha", label == "alpha")):
+                alias = ModelAlias(org_id=org.id, alias=f"{alias_name}" if alias_name == "shared" else alias_name)
+                if alias_name == "only-alpha" and label == "beta":
+                    continue
+                session.add(alias)
+                await session.flush()
+                session.add(
+                    Deployment(
+                        alias_id=alias.id,
+                        credential_id=credential.id,
+                        upstream_model="ok",
+                        tier="test",
+                        priority=1,
+                        weight=1,
                     )
-                ).all()
-            }
-    except Exception as exc:  # noqa: BLE001  # any connection failure means the suite cannot run here
-        pytest.skip(f"postgres unavailable: {str(exc)[:120]}")
+                )
+                if granted:
+                    session.add(ModelAccess(team_id=team.id, alias_id=alias.id))
+
+            # one alias the team can see but not use
+            if label == "alpha":
+                blocked = ModelAlias(org_id=org.id, alias="no-access")
+                session.add(blocked)
+                await session.flush()
+                session.add(
+                    Deployment(
+                        alias_id=blocked.id,
+                        credential_id=credential.id,
+                        upstream_model="ok",
+                        tier="test",
+                        priority=1,
+                        weight=1,
+                    )
+                )
+
+        price_row = PriceVersion(
+            provider="mock",
+            upstream_model="ok",
+            version=100_000 + int(suffix[:6], 16),
+            currency="CNY",
+            input_micros_per_1m=2_000_000,
+            cached_micros_per_1m=500_000,
+            output_micros_per_1m=3_000_000,
+            effective_from=datetime.now(UTC),
+        )
+        session.add(price_row)
+        await session.commit()
+        price_version_id = price_row.id
+
+        org_ids = {
+            row[0]: row[1]
+            for row in (
+                await session.execute(
+                    text("select name, id from organizations where name like :pattern"),
+                    {"pattern": f"iso-%-{suffix}"},
+                )
+            ).all()
+        }
 
     yield {
         "tokens": issued,
@@ -152,6 +149,7 @@ async def two_orgs() -> dict[str, object]:
             "delete from organizations where id = any(:orgs)",
         ):
             await session.execute(text(statement), {"orgs": list(orgs)})  # noqa: S608  # fixed statement text
+        await session.execute(text("delete from price_versions where id = :pid"), {"pid": price_version_id})
         await session.commit()
 
 
