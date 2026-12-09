@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from uuid import UUID
@@ -16,7 +16,8 @@ from app.providers.transport import Transport, UpstreamStream
 from app.quota.budget import Reservation
 from app.quota.service import settle as settle_quota
 from app.schemas.chat import ChatCompletionBody
-from app.services.chat import build_call, estimated_usage, message_from_payload, timeouts_for
+from app.services.chat import build_call, estimated_usage, message_from_payload, price_for, timeouts_for
+from app.services.dispatch import run_with_fallback
 from app.services.ledger_writer import record
 from app.store import repos
 from app.stream.relay import StreamState, relay
@@ -30,36 +31,43 @@ async def stream_response(
     principal: Principal,
     body: ChatCompletionBody,
     chat_request: ChatRequest,
-    row: repos.DeploymentRow,
+    sequence: list[repos.DeploymentRow],
     price: Price | None,
     started: float,
     reservation: Reservation | None = None,
 ) -> Response:
-    call = build_call(settings, row, chat_request)
     transport = Transport(request.app.state.http)
-    timeouts = timeouts_for(row.timeouts, settings)
 
-    try:
-        upstream = await transport.open_stream(call, timeouts=timeouts)
-    except UpstreamTimeout as exc:
-        raise GatewayError(
-            ErrorCode.upstream_timeout,
-            scrub_upstream_message(str(exc)) or "upstream timeout",
-            attempts=1,
-        ) from exc
-    except UpstreamUnavailable as exc:
-        raise GatewayError(
-            ErrorCode.upstream_error,
-            scrub_upstream_message(str(exc)) or "upstream unavailable",
-            attempts=1,
-        ) from exc
+    async def open_attempt(row: repos.DeploymentRow) -> UpstreamStream:
+        call = build_call(settings, row, chat_request)
+        try:
+            upstream = await transport.open_stream(call, timeouts=timeouts_for(row.timeouts, settings))
+        except UpstreamTimeout as exc:
+            error = GatewayError(
+                ErrorCode.upstream_timeout,
+                scrub_upstream_message(str(exc)) or "upstream timeout",
+                attempts=1,
+            )
+            raise error from exc
+        except UpstreamUnavailable as exc:
+            error = GatewayError(
+                ErrorCode.upstream_error,
+                scrub_upstream_message(str(exc)) or "upstream unavailable",
+                attempts=1,
+            )
+            raise error from exc
 
-    if upstream.status != 200:
-        raise GatewayError(
-            map_upstream(row.provider, upstream.status),
-            message_from_payload(upstream.body),
-            attempts=1,
-        )
+        if upstream.status != 200:
+            error = GatewayError(
+                map_upstream(row.provider, upstream.status),
+                message_from_payload(upstream.body),
+                attempts=1,
+            )
+            raise error
+        return upstream
+
+    upstream, row, _attempts = await run_with_fallback(settings, sequence, open_attempt)
+    price = await price_for(settings, row.provider, row.upstream_model) or price
 
     adapter = get_adapter(row.provider)
     state = StreamState()
@@ -129,3 +137,4 @@ async def _finish(
         output_tokens=usage.output_tokens,
         estimated=usage.source == "estimated",
     )
+

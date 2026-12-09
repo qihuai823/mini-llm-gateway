@@ -30,6 +30,7 @@ from app.providers.base import (
 from app.providers.registry import get_adapter
 from app.providers.transport import Transport, UpstreamResponse
 from app.store import repos
+from app.store.db import get_sessionmaker
 from app.usage.estimate import estimate_messages_tokens, estimate_tokens
 from app.usage.pricing import Price
 
@@ -97,25 +98,28 @@ async def call_upstream(
     settings: Settings,
     row: repos.DeploymentRow,
     chat_request: ChatRequest,
+    *,
+    max_attempts: int | None = None,
 ) -> tuple[UpstreamResponse, int]:
     call = build_call(settings, row, chat_request)
     transport = Transport(request.app.state.http)
     timeouts = timeouts_for(row.timeouts, settings)
+    budget_of_attempts = max_attempts or settings.max_upstream_attempts
     attempts = 0
 
-    for attempt in range(settings.max_upstream_attempts):
+    for attempt in range(budget_of_attempts):
         attempts = attempt + 1
         try:
             response = await transport.send(call, timeouts=timeouts)
         except UpstreamTimeout as exc:
-            if attempts >= settings.max_upstream_attempts:
+            if attempts >= budget_of_attempts:
                 raise GatewayError(
                     ErrorCode.upstream_timeout,
                     scrub_upstream_message(str(exc)) or "upstream timeout",
                 ) from exc
             continue
         except UpstreamUnavailable as exc:
-            if attempts >= settings.max_upstream_attempts:
+            if attempts >= budget_of_attempts:
                 raise GatewayError(
                     ErrorCode.upstream_error,
                     scrub_upstream_message(str(exc)) or "upstream call failed",
@@ -129,7 +133,7 @@ async def call_upstream(
         if should_retry_status(
             response.status,
             attempt=attempt,
-            max_attempts=settings.max_upstream_attempts,
+            max_attempts=budget_of_attempts,
             retry_after_s=retry_after,
         ):
             if retry_after:
@@ -168,3 +172,15 @@ def estimated_usage(chat_request: ChatRequest, text: str) -> Usage:
         output_tokens=estimate_tokens(text),
         source="estimated",
     )
+
+
+async def price_for(settings: Settings, provider: str, upstream_model: str) -> Price | None:
+    """Read the active price per request.
+
+    A cache here once returned a version id whose row had been deleted, so the ledger insert failed
+    its foreign key and the row was dropped. Correctness of the ledger beats one indexed read.
+    """
+    async with get_sessionmaker(settings)() as session:
+        return await repos.resolve_price(session, provider, upstream_model)
+
+

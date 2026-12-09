@@ -88,6 +88,32 @@ async def tenant() -> dict[str, object]:
                 if alias != "itest-denied":
                     session.add(ModelAccess(team_id=team.id, alias_id=model_alias.id))
 
+            fallback_alias = ModelAlias(org_id=org.id, alias=f"itest-fallback-{suffix}")
+            session.add(fallback_alias)
+            await session.flush()
+            session.add_all(
+                [
+                    Deployment(
+                        alias_id=fallback_alias.id,
+                        credential_id=credential.id,
+                        upstream_model="server-error",
+                        tier="test",
+                        priority=1,
+                        weight=1,
+                    ),
+                    Deployment(
+                        alias_id=fallback_alias.id,
+                        credential_id=credential.id,
+                        upstream_model="ok",
+                        tier="test",
+                        priority=2,
+                        weight=1,
+                    ),
+                ]
+            )
+            session.add(ModelAccess(team_id=team.id, alias_id=fallback_alias.id))
+            aliases["itest-fallback"] = fallback_alias.id
+
             price_row = PriceVersion(
                 provider="mock",
                 upstream_model="ok",
@@ -201,7 +227,7 @@ async def test_upstream_failure_is_mapped_and_recorded(client: httpx.AsyncClient
             await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
         ).scalar_one()
     assert row.status == "failed"
-    assert row.attempts == 2
+    assert row.attempts == 1
     assert row.error_code == "upstream_error"
 
 
@@ -273,6 +299,32 @@ async def test_streaming_returns_sse_ordering(client: httpx.AsyncClient, tenant:
     assert body.count(b"data:") >= 2
 
 
+async def test_failing_primary_falls_back_to_the_next_deployment(
+    client: httpx.AsyncClient, tenant: dict[str, object]
+) -> None:
+    model = tenant["aliases"]["itest-fallback"]
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(model),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "mock reply"
+
+    await asyncio.sleep(0.4)
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(
+                select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model)
+            )
+        ).scalar_one()
+    assert row.status == "success"
+    assert row.upstream_model == "ok"
+    assert row.attempts == 2
+
+
 async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None:
     """The batch writer must flush on shutdown; losing the last rows would silently drop revenue."""
     model = tenant["aliases"]["itest-ok"]
@@ -295,3 +347,4 @@ async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None
             )
         ).scalar_one()
     assert count >= 1
+

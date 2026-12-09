@@ -31,7 +31,7 @@ curl localhost:8080/health
 | M1 | 骨架 / 建表 / adapter / 鉴权 / 非流式打通 | 完成 |
 | M2 | 流式 + 计费 + 账本 | 完成 |
 | M3 | 预算 + 限流 | 完成 |
-| M4 | 路由 + 断路器 | 未开始 |
+| M4 | 路由 + 断路器 | 完成 |
 | M5 | 压测 + 对账 + 文档 | 未开始 |
 
 ## 已实现
@@ -49,6 +49,10 @@ curl localhost:8080/health
 - **限流**：按 key 的固定窗口 RPM，拒绝不排队
 - **降级**：Redis 不可用时退回账本直查（慢但正确），预算计数可从 `spend_logs` 幂等重建
 - 过期预扣自动回收（后台清扫），进程崩溃不会永久锁死配额
+- **断路器**：closed / open / half_open 三态；失败达阈值即打开，冷却指数退避；半开只放一个试探
+- **故障切换**：同 tier 内按优先级逐个尝试，跨 tier 拒绝降级；每次尝试都受断路器和并发上限约束
+- **并发保护**：每个 deployment 有槽位上限，满了直接跳过而不是排队
+- **管理面**：`GET /admin/deployments/health` 查看断路器状态（master key 鉴权）
 - 错误码体系：统一 OpenAI 兼容响应体，provider 覆盖映射，重试判定单一入口
 - SSRF 防护：协议、私网、环回、链路本地、URL 内嵌凭证
 - 请求上下文：request_id 贯穿、响应头回带、结构化日志、1MB 请求体上限
@@ -56,13 +60,13 @@ curl localhost:8080/health
 
 ## 尚未实现
 
-断路器三态、管理面 API、压测与对账脚本。这些是 M4–M5 的内容。
+压测、对账脚本、ADR 文档。这些是 M5 的内容。
 
 ## 开发
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 91 passed（含真连 Postgres + Redis 的集成测试）
+python -m pytest -q        # 103 passed（含真连 Postgres + Redis 的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为
@@ -94,9 +98,13 @@ app/store/      ORM 与仓储
 403  无模型权限                 → model_not_allowed，账本 status=rejected
 404  模型不存在 / 跨租户别名    → 账本 status=rejected
 413  请求体超限（含 chunked）    → payload_too_large，不落账
+502  主部署连续失败 3 次         → 断路器打开
+503  断路器打开后                → no_healthy_deployment，不再打上游
 ```
 
 预算对账：删掉 Redis 里的 spent 键后，从账本重建得到 87 微元，与 `spend_logs` 汇总完全一致。
+
+故障切换：主部署 500、备部署正常的别名，请求返回 200，账本记录的是备部署的 `upstream_model`，`attempts=2`。
 
 ## 已知限制
 

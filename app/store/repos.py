@@ -24,6 +24,7 @@ class DeploymentRow:
     deployment_id: int
     priority: int
     weight: int
+    tier: str
     provider: str
     upstream_model: str
     base_url: str
@@ -85,6 +86,7 @@ async def load_deployments(session: AsyncSession, alias_id: int, org_id: int) ->
             Deployment.id,
             Deployment.priority,
             Deployment.weight,
+            Deployment.tier,
             ProviderCredential.provider,
             Deployment.upstream_model,
             ProviderCredential.base_url,
@@ -109,12 +111,13 @@ async def load_deployments(session: AsyncSession, alias_id: int, org_id: int) ->
             deployment_id=row[0],
             priority=row[1],
             weight=row[2],
-            provider=row[3],
-            upstream_model=row[4],
-            base_url=row[5],
-            secret_cipher=row[6],
-            timeouts=row[7] or {},
-            max_concurrency=row[8],
+            tier=row[3],
+            provider=row[4],
+            upstream_model=row[5],
+            base_url=row[6],
+            secret_cipher=row[7],
+            timeouts=row[8] or {},
+            max_concurrency=row[9],
         )
         for row in rows
     ]

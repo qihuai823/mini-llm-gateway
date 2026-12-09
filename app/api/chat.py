@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import random
@@ -16,13 +16,22 @@ from app.config import Settings, get_settings
 from app.errors import ErrorCode, GatewayError
 from app.observability import log_event
 from app.providers.base import ChatRequest
-from app.providers.registry import UnknownProvider, get_adapter
+from app.providers.registry import get_adapter
+from app.providers.transport import UpstreamResponse
 from app.quota.budget import Reservation
 from app.quota.service import acquire as acquire_quota
 from app.quota.service import settle as settle_quota
-from app.routing.selector import Candidate, NoCandidate, pick
+from app.routing.fallback import order_candidates
 from app.schemas.chat import ChatCompletionBody, parse_body, read_json, to_chat_request
-from app.services.chat import call_upstream, estimated_usage, extracted_text, resolve_target, usage_of
+from app.services.chat import (
+    call_upstream,
+    estimated_usage,
+    extracted_text,
+    price_for,
+    resolve_target,
+    usage_of,
+)
+from app.services.dispatch import run_with_fallback
 from app.services.ledger_writer import record
 from app.store import repos
 from app.store.db import get_sessionmaker
@@ -98,11 +107,8 @@ async def chat_completions(request: Request) -> Response:
             )
             raise
 
-    candidates = [Candidate(row.deployment_id, row.priority, row.weight) for row in deployments]
-    by_id = {row.deployment_id: row for row in deployments}
-    try:
-        chosen = pick(candidates, _rng)
-    except NoCandidate as exc:
+    sequence = order_candidates(deployments, _rng)
+    if not sequence:
         error = GatewayError(ErrorCode.no_healthy_deployment, "no deployment available")
         record(
             request_id,
@@ -113,32 +119,15 @@ async def chat_completions(request: Request) -> Response:
             error_code=error.code,
             started=started,
         )
-        raise error from exc
-
-    row = by_id[chosen.deployment_id]
-    try:
-        get_adapter(row.provider)
-    except UnknownProvider as exc:
-        error = GatewayError(ErrorCode.internal_error, f"provider {row.provider!r} is not registered")
-        record(
-            request_id,
-            principal,
-            status="failed",
-            alias=body.model,
-            row=row,
-            http_status=error.http_status,
-            error_code=error.code,
-            started=started,
-        )
-        raise error from exc
+        raise error
 
     try:
         if body.stream:
             return await stream_response(
-                request, settings, request_id, principal, body, chat_request, row, price, started, reservation
+                request, settings, request_id, principal, body, chat_request, sequence, price, started, reservation
             )
         return await complete_response(
-            request, settings, request_id, principal, body, chat_request, row, price, started, reservation
+            request, settings, request_id, principal, body, chat_request, sequence, price, started, reservation
         )
     except GatewayError as exc:
         await settle_quota(settings, reservation, 0)
@@ -147,7 +136,6 @@ async def chat_completions(request: Request) -> Response:
             principal,
             status="failed",
             alias=body.model,
-            row=row,
             stream=body.stream,
             attempts=exc.attempts,
             http_status=exc.http_status,
@@ -164,12 +152,17 @@ async def complete_response(
     principal: Principal,
     body: ChatCompletionBody,
     chat_request: ChatRequest,
-    row: repos.DeploymentRow,
+    sequence: list[repos.DeploymentRow],
     price: Price | None,
     started: float,
     reservation: Reservation | None,
 ) -> Response:
-    response, attempts = await call_upstream(request, settings, row, chat_request)
+    async def attempt(row: repos.DeploymentRow) -> tuple[UpstreamResponse, int]:
+        return await call_upstream(request, settings, row, chat_request, max_attempts=1)
+
+    outcome, row, attempts = await run_with_fallback(settings, sequence, attempt)
+    response, _ = outcome
+    price = await price_for(settings, row.provider, row.upstream_model) or price
 
     adapter = get_adapter(row.provider)
     try:
@@ -206,3 +199,5 @@ async def complete_response(
         estimated=usage.source == "estimated",
     )
     return JSONResponse(content=payload)
+
+
