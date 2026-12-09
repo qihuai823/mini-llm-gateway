@@ -74,7 +74,7 @@ curl localhost:8080/health
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 107 passed（含真连 Postgres + Redis 的集成测试）
+python -m pytest -q        # 163 passed（含真连 Postgres + Redis 的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为

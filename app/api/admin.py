@@ -3,15 +3,14 @@ from __future__ import annotations
 import secrets
 
 from fastapi import APIRouter, Request
-from sqlalchemy import select
 
 from app.auth.virtual_key import parse_bearer
 from app.config import get_settings
 from app.errors import ErrorCode, GatewayError
 from app.redis_client import get_redis
 from app.routing import breaker
+from app.store import repos
 from app.store.db import get_sessionmaker
-from app.store.models import Deployment
 
 router = APIRouter(prefix="/admin")
 
@@ -29,17 +28,7 @@ async def deployments_health(request: Request) -> dict[str, object]:
     settings = get_settings()
 
     async with get_sessionmaker(settings)() as session:
-        rows = (
-            await session.execute(
-                select(
-                    Deployment.id,
-                    Deployment.tier,
-                    Deployment.priority,
-                    Deployment.upstream_model,
-                    Deployment.status,
-                ).order_by(Deployment.id)
-            )
-        ).all()
+        rows = await repos.list_deployments_summary(session)
 
     states = await breaker.snapshot(get_redis(settings), [row[0] for row in rows])
     return {

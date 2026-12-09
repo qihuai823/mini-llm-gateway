@@ -24,7 +24,8 @@ from app.store.models import (
     SpendLog,
     Team,
 )
-from app.usage.ledger import LedgerEntry, LedgerWriteFailed, write_entry
+from app.store.spend import write_spend_log
+from app.usage.ledger import LedgerEntry, LedgerWriteFailed
 
 pytestmark = pytest.mark.asyncio
 
@@ -340,9 +341,7 @@ async def test_ledger_row_exists_before_the_response_returns(
     sessionmaker = get_sessionmaker(get_settings())
     async with sessionmaker() as session:
         row = (
-            await session.execute(
-                select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model)
-            )
+            await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
         ).scalar_one_or_none()
     assert row is not None, "ledger row must already be committed when the client got its 200"
 
@@ -355,7 +354,7 @@ async def test_ledger_write_failure_returns_500(
     async def refuse(*_args: object, **_kwargs: object) -> None:
         raise LedgerWriteFailed("simulated database outage")
 
-    monkeypatch.setattr(ledger_writer, "write_entry", refuse)
+    monkeypatch.setattr(ledger_writer, "write_spend_log", refuse)
     response = await client.post(
         "/v1/chat/completions",
         headers={"Authorization": f"Bearer {tenant['token']}"},
@@ -399,8 +398,8 @@ async def test_same_request_id_never_produces_two_bills(tenant: dict[str, object
     )
 
     sessionmaker = get_sessionmaker(get_settings())
-    await write_entry(sessionmaker, entry)
-    await write_entry(sessionmaker, entry)
+    await write_spend_log(sessionmaker, entry.to_row())
+    await write_spend_log(sessionmaker, entry.to_row())
 
     async with sessionmaker() as session:
         rows = (

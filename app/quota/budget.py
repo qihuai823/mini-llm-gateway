@@ -5,16 +5,14 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from redis.asyncio import Redis
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 
 from app.config import Settings
 from app.providers.base import ChatRequest
 from app.quota.keys import Budget, reserved_key, spent_key, tickets_key, window_start
 from app.quota.lua import RESERVE_SCRIPT, SETTLE_SCRIPT
-from app.store.models import Budget as BudgetRow
-from app.store.models import SpendLog
+from app.store.repos import load_budget_rows
+from app.store.spend import sum_cost_since
 from app.usage.estimate import estimate_messages_tokens
 from app.usage.pricing import Price
 
@@ -49,18 +47,7 @@ def estimate_micros(price: Price | None, chat_request: ChatRequest, settings: Se
 async def load_budget(session: AsyncSession, org_id: int, team_id: int, api_key_id: int) -> Budget | None:
     """Most specific window wins: key, then team, then org."""
     scopes = [("key", api_key_id), ("team", team_id), ("org", org_id)]
-    rows = (
-        (
-            await session.execute(
-                select(BudgetRow).where(
-                    BudgetRow.scope_type.in_([scope for scope, _ in scopes]),
-                    BudgetRow.scope_id.in_([value for _, value in scopes]),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    rows = await load_budget_rows(session, org_id=org_id, team_id=team_id, api_key_id=api_key_id)
     if not rows:
         return None
 
@@ -138,24 +125,13 @@ async def release(redis: Redis, reservation: Reservation) -> None:
 
 
 async def spent_from_database(session: AsyncSession, budget: Budget) -> int:
-    start = window_start(budget)
-    total = (
-        await session.execute(
-            select(func.coalesce(func.sum(SpendLog.cost_micros), 0)).where(
-                SpendLog.created_at >= start,
-                _scope_filter(budget),
-            )
-        )
-    ).scalar_one()
-    return int(total)
-
-
-def _scope_filter(budget: Budget) -> ColumnElement[bool]:
-    if budget.scope_type == "team":
-        return SpendLog.team_id == budget.scope_id
-    if budget.scope_type == "org":
-        return SpendLog.org_id == budget.scope_id
-    return SpendLog.api_key_id == budget.scope_id
+    return await sum_cost_since(
+        session,
+        since=window_start(budget),
+        org_id=budget.scope_id if budget.scope_type == "org" else None,
+        team_id=budget.scope_id if budget.scope_type == "team" else None,
+        api_key_id=budget.scope_id if budget.scope_type == "key" else None,
+    )
 
 
 async def rebuild(redis: Redis, session: AsyncSession, budget: Budget) -> int:

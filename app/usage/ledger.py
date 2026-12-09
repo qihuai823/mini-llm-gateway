@@ -4,13 +4,6 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import insert
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-from app.observability import log_event
-from app.store.models import SpendLog
-
 
 @dataclass(frozen=True, slots=True)
 class LedgerEntry:
@@ -74,32 +67,3 @@ class LedgerEntry:
 
 class LedgerWriteFailed(Exception):
     """The ledger refused the row. A success response must not be returned after this."""
-
-
-async def write_entry(sessionmaker: async_sessionmaker[AsyncSession], entry: LedgerEntry) -> None:
-    """Writes one row durably before the caller reports success.
-
-    Batching was tried first and measured: turning the ledger off changed throughput only within
-    noise, so the durability it cost bought nothing. A row is now on disk before the client hears 200.
-    """
-    try:
-        async with sessionmaker() as session:
-            await session.execute(_insert_statement(entry))
-            await session.commit()
-    except Exception as exc:
-        log_event("ledger.write_failed", request_id=str(entry.request_id), error=str(exc)[:200])
-        raise LedgerWriteFailed(str(exc)) from exc
-
-
-def _insert_statement(entry: LedgerEntry) -> Any:
-    # A retried request can arrive with the same id; the first row wins and the retry is a no-op.
-    return pg_insert(SpendLog).values(**entry.to_row()).on_conflict_do_nothing(index_elements=["request_id"])
-
-
-async def write_batch(sessionmaker: async_sessionmaker[AsyncSession], entries: list[LedgerEntry]) -> None:
-    """Only used by maintenance scripts; the request path writes single rows."""
-    if not entries:
-        return
-    async with sessionmaker() as session:
-        await session.execute(insert(SpendLog), [entry.to_row() for entry in entries])
-        await session.commit()

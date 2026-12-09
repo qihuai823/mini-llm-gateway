@@ -51,6 +51,11 @@ def key_cache(settings: Settings) -> KeyCache:
     return _cache
 
 
+def reset_key_cache() -> None:
+    """Tests swap keys between cases; a cached principal would outlive its own revocation."""
+    if _cache is not None:
+        _cache.clear()
+
 async def authenticate(request: Request, settings: Settings, session: AsyncSession) -> Principal:
     token = parse_bearer(request.headers.get("authorization"))
     digest = hash_key(token)

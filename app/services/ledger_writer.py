@@ -10,7 +10,8 @@ from app.observability import log_event
 from app.providers.base import Usage
 from app.store import repos
 from app.store.db import get_sessionmaker
-from app.usage.ledger import LedgerEntry, LedgerWriteFailed, write_entry
+from app.store.spend import write_spend_log
+from app.usage.ledger import LedgerEntry, LedgerWriteFailed
 from app.usage.pricing import Price, compute_cost_micros
 
 
@@ -72,7 +73,11 @@ async def record(request_id: UUID, principal: Principal, **fields: object) -> in
     settings = get_settings()
     if not settings.spend_log_enabled:
         return cost
-    await write_entry(get_sessionmaker(settings), entry)
+    try:
+        await write_spend_log(get_sessionmaker(settings), entry.to_row())
+    except Exception as exc:
+        log_event("ledger.write_failed", request_id=str(entry.request_id), error=str(exc)[:200])
+        raise LedgerWriteFailed(str(exc)) from exc
     return cost
 
 

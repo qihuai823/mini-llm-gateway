@@ -12,7 +12,9 @@
 
 **取舍**：隔离依赖代码纪律，只有一处漏传 `team_id` 就会越权。缓解手段是"所有查询必须经过 `app/store/repos.py`"（CI 可加规则）与专门的越权测试。
 
-**验证**：跨租户访问别名返回 404；`tests/integration/test_chat_api.py` 含租户隔离用例。
+**验证**：
+- 机制：`tests/unit/test_layering.py` 用 AST 扫描全仓，`app/store/` 以外禁止 import `select/insert/func/...`，注入一条违规会立刻失败（已实测）。
+- 行为：`tests/integration/test_tenant_isolation.py` 覆盖 6 条路径——跨 org 别名不可见、同名别名各自归属、无授权 403、部署不能借用他租户凭证、吊销 key 401、过期 key 401。
 
 **修订说明**：本记录最初的理由是"RLS 与 async 连接池组合容易出错"。这个理由不充分——实现 RLS 有复杂度，直接推出"不值得做"缺少证据。真正的理由如上：当前架构下只有一层数据访问，先把它管住并用测试证明。
 

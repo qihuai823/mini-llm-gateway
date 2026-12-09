@@ -230,6 +230,7 @@ def billable_split(usage: Usage) -> Billable:
         reasoning_tokens=reasoning,
     )
 
+
 def compute_cost_micros(usage: Usage, price: Price) -> int:
     parts = billable_split(usage)
     reasoning_price = price.reasoning_micros_per_1m or price.output_micros_per_1m
@@ -285,10 +286,10 @@ return 0
 ### 8.4 故障切换（伪代码）
 
 ```python
-for row in sequence:                      # 同 tier，按优先级 + 权重排序
-    if not await breaker.allow(row):      # 熔断中则跳过
+for row in sequence:  # 同 tier，按优先级 + 权重排序
+    if not await breaker.allow(row):  # 熔断中则跳过
         continue
-    if not await concurrency.acquire(row): # 并发满则跳过（不排队）
+    if not await concurrency.acquire(row):  # 并发满则跳过（不排队）
         continue
     try:
         result = await operation(row)

@@ -73,11 +73,11 @@
 
 ```python
 results = await asyncio.gather(*[reserve(client, budget, 1, ...) for _ in range(200)])
-assert len(granted) == 50          # 恰好放行 50
-assert redis_reserved == 50        # 预扣总数等于 50
+assert len(granted) == 50  # 恰好放行 50
+assert redis_reserved == 50  # 预扣总数等于 50
 # 全部结算后
-assert redis_spent == 50           # 实际花费不超过预算
-assert redis_reserved == 0         # 预扣全部释放
+assert redis_spent == 50  # 实际花费不超过预算
+assert redis_reserved == 0  # 预扣全部释放
 ```
 
 现在这个数字**有测试文件对应**：`test_two_hundred_concurrent_reservations_against_fifty_units`。
@@ -119,22 +119,54 @@ assert redis_reserved == 0         # 预扣全部释放
 
 ---
 
-## 四、后两天计划（按评审优先级）
+## 四、Day 2 已完成：租户隔离从"有测试"变成"有机制"
 
-**Day 2｜把租户隔离从"有测试"变成"有机制"**
+评审第 3 条虽然被接受，但指出隔离依赖自觉。这一条不能靠多写测试解决，而是靠**把违规变成构建期错误**。
 
-评审第 3 条虽然接受，但指出隔离依赖自觉。补两件低成本的事：
+### 4.1 层规则（机器执行）
 
-1. 写一个导入检查（CI 级）：`app/` 下除 `store/` 外禁止 import `sqlalchemy`（现在只靠约定）。
-2. 越权测试补到 6 条路径（读用量、读账本、调他人模型、跨 org 别名、跨 org 凭证、跨团队 key）。
+新增 `tests/unit/test_layering.py`：AST 扫描全仓，`app/store/` 之外**禁止 import SQLAlchemy 的查询构造部分**（`select` / `insert` / `func` / `dialects` …），只允许 `AsyncSession` 作为类型注解。
 
-**Day 3｜Agent 接入 Demo**
+为了让它通过，把三处越界查询搬进仓储层：
 
-用一个最小 Agent 客户端（OpenAI SDK 指向网关）跑通：虚拟 key 鉴权 → 正常请求走 DeepSeek → 故障注入切 mock → 预算拒绝 → 展示账单与 request id。目标是证明网关能被 Agent 应用实际接入，而不是孤立的后端服务。
+| 原位置 | 搬到哪里 |
+| --- | --- |
+| `quota/budget.py` 的 `SUM(spend_logs)` | `app/store/spend.py::sum_cost_since` |
+| `quota/budget.py` 的 budget 查询 | `app/store/repos.py::load_budget_rows` |
+| `api/admin.py` 的 deployment 查询 | `app/store/repos.py::list_deployments_summary` |
+
+**规则本身做了变异验证**：往 `quota/service.py` 里塞一行 `from sqlalchemy import select`，测试立刻失败并指出文件与行号；还原后恢复全绿。
+
+### 4.2 六条越权路径
+
+`tests/integration/test_tenant_isolation.py`，两个 org 互相对照：
+
+| # | 路径 | 断言 |
+| --- | --- | --- |
+| 1 | 跨 org 别名不可见 | 404 `model_not_found` |
+| 2 | 同名别名各自解析到本 org | 200，账单 `org_id` 是调用方 |
+| 3 | 别名存在但团队无授权 | 403 `model_not_allowed` |
+| 4 | 部署借用他租户凭证 | `load_deployments` 抛 `NoDeployment` |
+| 5 | 吊销 key | 401 `key_revoked` |
+| 6 | 过期 key | 401 `key_expired` |
+
+**说明**：评审原列表里的"读用量""读账本"需要管理面读接口，本项目没有（`/admin` 只有一个部署健康检查，且设计上就是跨 org 的 master key）。因此用第 2 条"账单写入作用域"替代——验证的是同一个风险：账本会不会记错租户。
+
+### 4.3 顺手修掉一个测试不确定性
+
+集成测试共用进程内 key 缓存，导致"吊销后立刻请求"偶尔仍命中缓存。已在 conftest 里每个测试之间清空缓存——这同时说明生产环境的吊销延迟（5 秒）是真实存在的，不是测试假象。
+
+测试总数：**163 passed**（其中 50 个是层规则对每个模块的逐一检查）。
 
 ---
 
-## 五、我不打算改的（明确记录）
+## 五、Day 3 计划
+
+**Agent 接入 Demo**：最小 Agent 客户端（OpenAI SDK 指向网关）跑通：虚拟 key 鉴权 → 正常请求走 DeepSeek → 故障注入切 mock → 预算拒绝 → 展示账单与 request id。目标是证明网关能被 Agent 应用实际接入，而不是孤立的后端服务。
+
+---
+
+## 六、我不打算改的（明确记录）
 
 | 项 | 理由 |
 | --- | --- |
@@ -145,7 +177,7 @@ assert redis_reserved == 0         # 预扣全部释放
 
 ---
 
-## 六、一句话总结这次修正
+## 七、一句话总结这次修正
 
 > 之前的问题不是功能不够，而是**把未完成的可靠性写成了已完成的架构选择**。
 > 现在账本真的落盘了，代价（+7.6ms）也写在文档里，而不是藏在"唯一真相"这个说法背后。

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.virtual_key import KeyRecord
 from app.store.models import (
     ApiKey,
+    Budget,
     Deployment,
     ModelAccess,
     ModelAlias,
@@ -146,3 +147,24 @@ async def resolve_price(session: AsyncSession, provider: str, upstream_model: st
         output_micros_per_1m=row.output_micros_per_1m,
         reasoning_micros_per_1m=row.reasoning_micros_per_1m,
     )
+
+
+async def load_budget_rows(session: AsyncSession, *, org_id: int, team_id: int, api_key_id: int) -> list[Budget]:
+    """Every applicable window for this caller. Choosing the most specific one is policy, not SQL."""
+    statement = select(Budget).where(
+        Budget.scope_type.in_(["key", "team", "org"]),
+        Budget.scope_id.in_([api_key_id, team_id, org_id]),
+    )
+    return list((await session.execute(statement)).scalars().all())
+
+
+async def list_deployments_summary(session: AsyncSession) -> list[tuple[int, str, int, str, str]]:
+    """Read-only view for the admin health endpoint."""
+    statement = select(
+        Deployment.id,
+        Deployment.tier,
+        Deployment.priority,
+        Deployment.upstream_model,
+        Deployment.status,
+    ).order_by(Deployment.id)
+    return [(row[0], row[1], row[2], row[3], row[4]) for row in (await session.execute(statement)).all()]
