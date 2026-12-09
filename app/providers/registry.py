@@ -3,8 +3,11 @@ from __future__ import annotations
 from app.providers.base import ProviderAdapter
 from app.providers.deepseek import DeepSeekAdapter
 from app.providers.mock import MockAdapter
+from app.providers.ollama import OllamaAdapter
 
-_ADAPTERS: dict[str, ProviderAdapter] = {provider.name: provider for provider in (DeepSeekAdapter(), MockAdapter())}
+_ADAPTERS: dict[str, ProviderAdapter] = {
+    provider.name: provider for provider in (DeepSeekAdapter(), OllamaAdapter(), MockAdapter())
+}
 
 
 class UnknownProvider(Exception):

@@ -85,6 +85,7 @@ async def main(force: bool = False) -> None:
         aliases = [
             ModelAlias(org_id=org.id, alias="chat-fast", description="cheap general model"),
             ModelAlias(org_id=org.id, alias="chat-think", description="reasoning model"),
+            ModelAlias(org_id=org.id, alias="chat-local", description="local model served by Ollama"),
             ModelAlias(org_id=org.id, alias="chat-mock", description="mock upstream for tests"),
             ModelAlias(org_id=org.id, alias="chat-fail", description="mock upstream that always rate limits"),
             ModelAlias(org_id=org.id, alias="chat-broken", description="mock upstream that always 500s"),
@@ -98,6 +99,8 @@ async def main(force: bool = False) -> None:
             "DEEPSEEK_API_KEY_BACKUP", "placeholder-not-a-real-key"
         )
         deepseek_url = provider_env.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+        ollama_url = provider_env.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+        ollama_model = provider_env.get("OLLAMA_MODEL", "qwen2.5:3b")
 
         credentials = [
             ProviderCredential(
@@ -124,10 +127,18 @@ async def main(force: bool = False) -> None:
                 secret_cipher=b"",
                 secret_hint="none",  # noqa: S106  # last-four hint, not a credential
             ),
+            ProviderCredential(
+                org_id=org.id,
+                provider="ollama",
+                name="ollama-local",
+                base_url=ollama_url,
+                secret_cipher=b"",
+                secret_hint="none",  # noqa: S106  # a loopback server takes no credential
+            ),
         ]
         session.add_all(credentials)
         await session.flush()
-        primary, backup, mock_cred = credentials
+        primary, backup, mock_cred, ollama_cred = credentials
 
         deployments = [
             Deployment(
@@ -186,6 +197,20 @@ async def main(force: bool = False) -> None:
                 priority=1,
                 weight=1,
             ),
+            Deployment(
+                alias_id=by_alias["chat-local"].id,
+                credential_id=ollama_cred.id,
+                upstream_model=ollama_model,
+                tier="local",
+                priority=1,
+                weight=1,
+                # Ollama serialises inference for a given model, so the gateway must not hand it
+                # more concurrent requests than it can actually run. The slot cap stays at 1.
+                max_concurrency=1,
+                # A cold start loads the weights before the first token; the default 30s TTFB
+                # would trip the breaker on the first request after the model was evicted.
+                timeouts={"ttfb_ms": 180_000, "total_ms": 600_000},
+            ),
         ]
         session.add_all(deployments)
 
@@ -195,9 +220,11 @@ async def main(force: bool = False) -> None:
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-mock"].id),
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-fail"].id),
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-broken"].id),
+                ModelAccess(team_id=platform.id, alias_id=by_alias["chat-local"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-fast"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-think"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-mock"].id),
+                ModelAccess(team_id=research.id, alias_id=by_alias["chat-local"].id),
             ]
         )
 

@@ -156,13 +156,23 @@ assert redis_reserved == 0  # 预扣全部释放
 
 集成测试共用进程内 key 缓存，导致"吊销后立刻请求"偶尔仍命中缓存。已在 conftest 里每个测试之间清空缓存——这同时说明生产环境的吊销延迟（5 秒）是真实存在的，不是测试假象。
 
-测试总数：**164 passed**（其中 50 个是层规则对每个模块的逐一检查）。
+测试总数：**166 passed**（其中 50 个是层规则对每个模块的逐一检查）。
 
 ---
 
-## 五、Day 3 计划
+## 五、Day 3 已完成：Agent 接入演示
 
-**Agent 接入 Demo**：最小 Agent 客户端（OpenAI SDK 指向网关）跑通：虚拟 key 鉴权 → 正常请求走 DeepSeek → 故障注入切 mock → 预算拒绝 → 展示账单与 request id。目标是证明网关能被 Agent 应用实际接入，而不是孤立的后端服务。
+`examples/agent_demo.py` 跑通三段：
+
+| 场景 | 结果 |
+| --- | --- |
+| 工具调用（真实 DeepSeek） | 两轮循环，模型请求 `get_weather` → 本地执行 → 回传 → 最终答案；两轮各有 request id，第二轮 usage 含 **128 个缓存命中 token** |
+| 故障接管 | 3 次 502 后断路器打开，第 4 次起 503，不再打上游 |
+| 预算耗尽 | 3 次计费后 429，拒绝时零上游成本 |
+
+完整输出见 `docs/AGENT_DEMO.md`。
+
+**演示直接抓到一个会废掉所有 Agent 的缺口**：请求体 schema 用白名单（`extra="ignore"`），`tools` / `tool_choice` 被静默丢弃，模型因此永远不调用工具——没有任何报错，Agent 会"看起来正常"。已修复并加 3 个测试钉死，其中一个专门验证 `assistant.tool_calls` 与 `role: tool` 消息不会被剥离。
 
 ---
 

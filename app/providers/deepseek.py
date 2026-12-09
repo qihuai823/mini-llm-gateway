@@ -32,6 +32,10 @@ class DeepSeekAdapter:
             body["top_p"] = request.top_p
         if request.stop is not None:
             body["stop"] = list(request.stop)
+        if request.tools is not None:
+            body["tools"] = [dict(tool) for tool in request.tools]
+        if request.tool_choice is not None:
+            body["tool_choice"] = request.tool_choice
 
         return UpstreamCall(
             provider=self.name,

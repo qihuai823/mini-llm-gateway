@@ -37,6 +37,7 @@ curl localhost:8080/health
 | M3 | 预算 + 限流 | 完成 |
 | M4 | 路由 + 断路器 | 完成 |
 | M5 | 压测 + 对账 + 文档 | 完成 |
+| M6 | Agent 接入演示（评审后新增） | 完成（见 `docs/AGENT_DEMO.md`） |
 
 性能（本机单进程，详见 `docs/BENCH.md`）：并发 1 时 `chat` p50 **33.9 ms**（空转基线 7.4 ms），并发 16 吞吐 **60.8 RPS**。账本同步写入，成功响应以账单落盘为前提。
 
@@ -74,7 +75,7 @@ curl localhost:8080/health
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 164 passed（含真连 Postgres + Redis 的集成测试）
+python -m pytest -q        # 166 passed（含真连 Postgres + Redis 的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为

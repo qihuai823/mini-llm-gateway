@@ -29,6 +29,8 @@ class ChatCompletionBody(BaseModel):
     top_p: float | None = None
     stop: str | list[str] | None = None
     user: str | None = None
+    tools: list[dict[str, Any]] | None = None
+    tool_choice: str | dict[str, Any] | None = None
 
 
 async def read_json(request: Request, settings: Settings) -> dict[str, Any]:
@@ -67,4 +69,6 @@ def to_chat_request(body: ChatCompletionBody) -> ChatRequest:
         temperature=body.temperature,
         top_p=body.top_p,
         stop=stop,
+        tools=tuple(body.tools) if body.tools else None,
+        tool_choice=body.tool_choice,
     )

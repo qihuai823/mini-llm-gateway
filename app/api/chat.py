@@ -56,6 +56,7 @@ def reset_key_cache() -> None:
     if _cache is not None:
         _cache.clear()
 
+
 async def authenticate(request: Request, settings: Settings, session: AsyncSession) -> Principal:
     token = parse_bearer(request.headers.get("authorization"))
     digest = hash_key(token)
