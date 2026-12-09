@@ -38,7 +38,7 @@ curl localhost:8080/health
 | M4 | 路由 + 断路器 | 完成 |
 | M5 | 压测 + 对账 + 文档 | 完成 |
 
-性能（本机单进程，详见 `docs/BENCH.md`）：并发 1 时 `chat` p50 **26.3 ms**，其中空转基线 7.4 ms；并发 16 吞吐 **75.8 RPS**；账本开关对吞吐无影响（批量异步写生效）。
+性能（本机单进程，详见 `docs/BENCH.md`）：并发 1 时 `chat` p50 **33.9 ms**（空转基线 7.4 ms），并发 16 吞吐 **60.8 RPS**。账本同步写入，成功响应以账单落盘为前提。
 
 ## 已实现
 
@@ -49,7 +49,7 @@ curl localhost:8080/health
 - `POST /v1/chat/completions`（流式 + 非流式）
 - 流式中继：SSE 逐事件解析、TTFT 记录、客户端断连检测、断连即取消上游
 - 计费：`cached ⊆ input`、`reasoning ⊆ output` 两条不变量，整数微元，向上取整到微元
-- 账本：全量记录（success / failed / rejected），批量异步落库，含 TTFT 与延迟
+- 账本：全量记录（success / failed / rejected），**同步写入**——写入失败则返回 500 而不是"免费放行"，含 TTFT 与延迟
 - 上游容错：连接失败/超时重试、429 短退避重试、错误映射、错误消息清洗
 - **预算**：Redis Lua 原子预扣，Lua 内完成读-比较-扣减；结算时按实际金额退款；窗口由 `reset_at` 决定
 - **限流**：按 key 的固定窗口 RPM，拒绝不排队
@@ -74,7 +74,7 @@ curl localhost:8080/health
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 103 passed（含真连 Postgres + Redis 的集成测试）
+python -m pytest -q        # 107 passed（含真连 Postgres + Redis 的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为

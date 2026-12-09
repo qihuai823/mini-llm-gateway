@@ -18,7 +18,7 @@ from app.quota.service import settle as settle_quota
 from app.schemas.chat import ChatCompletionBody
 from app.services.chat import build_call, estimated_usage, message_from_payload, price_for, timeouts_for
 from app.services.dispatch import run_with_fallback
-from app.services.ledger_writer import record
+from app.services.ledger_writer import record_quietly
 from app.store import repos
 from app.stream.relay import StreamState, relay
 from app.usage.pricing import Price
@@ -111,7 +111,7 @@ async def _finish(
     usage = (
         adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
     )
-    cost_micros = record(
+    cost_micros = await record_quietly(
         request_id,
         principal,
         status="cancelled" if state.aborted else "success",

@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.config import Settings
 from app.observability import log_event
-from app.store.db import get_sessionmaker
 from app.store.models import SpendLog
 
 
@@ -74,84 +72,34 @@ class LedgerEntry:
         }
 
 
-class SpendLedger:
-    """Buffers ledger rows and writes them in batches. Failure to flush never fails the request."""
-
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], batch_size: int, flush_ms: int) -> None:
-        self._sessionmaker = sessionmaker
-        self._batch_size = max(batch_size, 1)
-        self._flush_interval = max(flush_ms, 10) / 1000
-        self._buffer: list[LedgerEntry] = []
-        self._lock = asyncio.Lock()
-        self._task: asyncio.Task[None] | None = None
-        self.dropped = 0
-
-    def start(self) -> None:
-        if self._task is None:
-            self._task = asyncio.create_task(self._run())
-
-    async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            self._task = None
-        await self.flush()
-
-    def record(self, entry: LedgerEntry) -> None:
-        self._buffer.append(entry)
-
-    async def _run(self) -> None:
-        while True:
-            await asyncio.sleep(self._flush_interval)
-            await self.flush()
-
-    async def flush(self) -> None:
-        async with self._lock:
-            if not self._buffer:
-                return
-            batch = self._buffer[: self._batch_size]
-            self._buffer = self._buffer[self._batch_size :]
-
-        rows = [entry.to_row() for entry in batch]
-        try:
-            async with self._sessionmaker() as session:
-                await session.execute(insert(SpendLog), rows)
-                await session.commit()
-        except Exception as exc:
-            log_event("ledger.batch_failed", rows=len(rows), error=str(exc)[:200])
-            await self._insert_one_by_one(rows)
-
-    async def _insert_one_by_one(self, rows: list[dict[str, Any]]) -> None:
-        """A single bad row must not take the rest of the batch down with it."""
-        for row in rows:
-            try:
-                async with self._sessionmaker() as session:
-                    await session.execute(insert(SpendLog), [row])
-                    await session.commit()
-            except Exception as exc:
-                self.dropped += 1
-                log_event("ledger.row_dropped", dropped_total=self.dropped, error=str(exc)[:200])
+class LedgerWriteFailed(Exception):
+    """The ledger refused the row. A success response must not be returned after this."""
 
 
-_ledger: SpendLedger | None = None
+async def write_entry(sessionmaker: async_sessionmaker[AsyncSession], entry: LedgerEntry) -> None:
+    """Writes one row durably before the caller reports success.
+
+    Batching was tried first and measured: turning the ledger off changed throughput only within
+    noise, so the durability it cost bought nothing. A row is now on disk before the client hears 200.
+    """
+    try:
+        async with sessionmaker() as session:
+            await session.execute(_insert_statement(entry))
+            await session.commit()
+    except Exception as exc:
+        log_event("ledger.write_failed", request_id=str(entry.request_id), error=str(exc)[:200])
+        raise LedgerWriteFailed(str(exc)) from exc
 
 
-def get_ledger(settings: Settings) -> SpendLedger:
-    global _ledger
-    if _ledger is None:
-        _ledger = SpendLedger(
-            sessionmaker=get_sessionmaker(settings),
-            batch_size=settings.spend_log_batch_size,
-            flush_ms=settings.spend_log_flush_ms,
-        )
-    return _ledger
+def _insert_statement(entry: LedgerEntry) -> Any:
+    # A retried request can arrive with the same id; the first row wins and the retry is a no-op.
+    return pg_insert(SpendLog).values(**entry.to_row()).on_conflict_do_nothing(index_elements=["request_id"])
 
 
-async def start_ledger(settings: Settings) -> None:
-    get_ledger(settings).start()
-
-
-async def stop_ledger() -> None:
-    global _ledger
-    if _ledger is not None:
-        await _ledger.stop()
-        _ledger = None
+async def write_batch(sessionmaker: async_sessionmaker[AsyncSession], entries: list[LedgerEntry]) -> None:
+    """Only used by maintenance scripts; the request path writes single rows."""
+    if not entries:
+        return
+    async with sessionmaker() as session:
+        await session.execute(insert(SpendLog), [entry.to_row() for entry in entries])
+        await session.commit()

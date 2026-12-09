@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from redis.asyncio import Redis
 
 from app import redis_client as redis_module
 from app.config import get_settings
@@ -102,6 +103,47 @@ async def test_expired_tickets_are_released(redis, budget: Budget) -> None:
 
     assert released >= 1
     assert int(await redis.get(reserved_key(budget)) or 0) == 0
+
+
+async def test_settle_is_idempotent(redis, budget: Budget) -> None:
+    """A retried settle must not charge twice."""
+    reservation = await reserve(redis, budget, 400, ttl_ms=60_000, now=utc_now())
+    assert reservation is not None
+
+    await settle(redis, reservation, 100)
+    await settle(redis, reservation, 999)
+
+    assert int(await redis.get(spent_key(budget)) or 0) == 100
+    assert int(await redis.get(reserved_key(budget)) or 0) == 0
+
+
+async def test_two_hundred_concurrent_reservations_against_fifty_units(redis) -> None:
+    """The number quoted on the resume: 200 concurrent claims, budget for 50."""
+    settings = get_settings()
+    client = Redis.from_url(settings.redis_url, decode_responses=True, max_connections=256)
+    budget = Budget(
+        scope_type="team",
+        scope_id=uuid.uuid4().int % 10**9,
+        period="daily",
+        limit_micros=50,
+        soft_limit_micros=None,
+        action="block",
+        reset_at=datetime(2030, 1, 2, tzinfo=UTC),
+    )
+    now = utc_now()
+    try:
+        results = await asyncio.gather(*[reserve(client, budget, 1, ttl_ms=60_000, now=now) for _ in range(200)])
+        granted = [result for result in results if result is not None]
+
+        assert len(granted) == 50
+        assert int(await client.get(reserved_key(budget)) or 0) == 50
+
+        for reservation in granted:
+            await settle(client, reservation, 1)
+        assert int(await client.get(spent_key(budget)) or 0) == 50
+        assert int(await client.get(reserved_key(budget)) or 0) == 0
+    finally:
+        await client.aclose()
 
 
 async def test_rate_limit_rejects_past_the_quota(redis) -> None:

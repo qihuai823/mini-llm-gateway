@@ -32,9 +32,10 @@ from app.services.chat import (
     usage_of,
 )
 from app.services.dispatch import run_with_fallback
-from app.services.ledger_writer import record
+from app.services.ledger_writer import record, record_quietly
 from app.store import repos
 from app.store.db import get_sessionmaker
+from app.usage.ledger import LedgerWriteFailed
 from app.usage.pricing import Price
 
 router = APIRouter()
@@ -82,7 +83,7 @@ async def chat_completions(request: Request) -> Response:
         try:
             _, deployments, price = await resolve_target(session, principal, body.model)
         except GatewayError as exc:
-            record(
+            await record_quietly(
                 request_id,
                 principal,
                 status="rejected",
@@ -96,7 +97,7 @@ async def chat_completions(request: Request) -> Response:
         try:
             reservation = await acquire_quota(session, settings, principal, chat_request, price)
         except GatewayError as exc:
-            record(
+            await record_quietly(
                 request_id,
                 principal,
                 status="rejected",
@@ -111,7 +112,7 @@ async def chat_completions(request: Request) -> Response:
     priced_row = deployments[0]
     if not sequence:
         error = GatewayError(ErrorCode.no_healthy_deployment, "no deployment available")
-        record(
+        await record_quietly(
             request_id,
             principal,
             status="rejected",
@@ -152,7 +153,7 @@ async def chat_completions(request: Request) -> Response:
         )
     except GatewayError as exc:
         await settle_quota(settings, reservation, 0)
-        record(
+        await record_quietly(
             request_id,
             principal,
             status="failed",
@@ -197,18 +198,34 @@ async def complete_response(
     fallback = estimated_usage(chat_request, extracted_text(payload))
     usage = usage_of(adapter, payload, fallback)
 
-    cost_micros = record(
-        request_id,
-        principal,
-        status="success",
-        alias=body.model,
-        row=row,
-        attempts=attempts,
-        http_status=200,
-        usage=usage,
-        price=price,
-        started=started,
-    )
+    try:
+        cost_micros = await record(
+            request_id,
+            principal,
+            status="success",
+            alias=body.model,
+            row=row,
+            attempts=attempts,
+            http_status=200,
+            usage=usage,
+            price=price,
+            started=started,
+        )
+    except LedgerWriteFailed as exc:
+        # The upstream call already happened and is already paid for. Reporting success here would
+        # mean serving traffic with no record of it, so fail closed and leave a trace for recovery.
+        log_event(
+            "unbilled_request",
+            request_id=str(request_id),
+            team_id=principal.team_id,
+            alias=body.model,
+            deployment_id=row.deployment_id,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            error=str(exc)[:200],
+        )
+        raise GatewayError(ErrorCode.internal_error, "request succeeded but could not be billed") from exc
+
     await settle_quota(settings, reservation, cost_micros)
     log_event(
         "chat.completed",

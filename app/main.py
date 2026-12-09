@@ -18,7 +18,6 @@ from app.observability import configure_logging, log_event, request_id_var
 from app.quota.budget import sweep_expired_tickets, utc_now
 from app.redis_client import get_redis
 from app.store import db
-from app.usage.ledger import get_ledger, stop_ledger
 
 
 def build_http_client(settings: Settings) -> httpx.AsyncClient:
@@ -36,13 +35,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
     app.state.http = build_http_client(settings)
-    get_ledger(settings).start()
     sweeper = asyncio.create_task(_sweep_reservations(settings))
     try:
         yield
     finally:
         sweeper.cancel()
-        await stop_ledger()
         await app.state.http.aclose()
         await redis.close()
         await db.dispose()

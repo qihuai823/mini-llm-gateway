@@ -14,6 +14,9 @@ return spent + reserved + amount
 """
 
 SETTLE_SCRIPT = """
+if redis.call('ZREM', KEYS[3], ARGV[3]) == 0 then
+  return -1
+end
 local amount = tonumber(ARGV[1])
 local actual = tonumber(ARGV[2])
 local reserved = tonumber(redis.call('GET', KEYS[2]) or '0')
@@ -23,7 +26,6 @@ redis.call('SET', KEYS[2], next_reserved)
 if actual > 0 then
   redis.call('INCRBY', KEYS[1], actual)
 end
-redis.call('ZREM', KEYS[3], ARGV[3])
 return next_reserved
 """
 

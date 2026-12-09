@@ -113,10 +113,11 @@ async def reserve(
 
 
 async def settle(redis: Redis, reservation: Reservation, actual_micros: int) -> int:
+    """Applies the actual charge once. A second call for the same ticket is a no-op."""
     if reservation.amount_micros <= 0:
         return 0
     member = f"{reservation.ticket_id}:{reservation.amount_micros}"
-    await redis.eval(
+    result = await redis.eval(
         SETTLE_SCRIPT,
         3,
         spent_key(reservation.budget),
@@ -126,6 +127,8 @@ async def settle(redis: Redis, reservation: Reservation, actual_micros: int) -> 
         max(actual_micros, 0),
         member,
     )
+    if int(result) < 0:
+        return 0
     return actual_micros
 
 

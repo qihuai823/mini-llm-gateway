@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select, text
 
 import app.api.chat as chat_api
+import app.services.ledger_writer as ledger_writer
 from app.auth.virtual_key import generate_key
 from app.config import get_settings
 from app.main import app
@@ -23,6 +24,7 @@ from app.store.models import (
     SpendLog,
     Team,
 )
+from app.usage.ledger import LedgerEntry, LedgerWriteFailed, write_entry
 
 pytestmark = pytest.mark.asyncio
 
@@ -323,19 +325,45 @@ async def test_failing_primary_falls_back_to_the_next_deployment(
     assert row.attempts == 2
 
 
-async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None:
-    """The batch writer must flush on shutdown; losing the last rows would silently drop revenue."""
+async def test_ledger_row_exists_before_the_response_returns(
+    client: httpx.AsyncClient, tenant: dict[str, object]
+) -> None:
+    """The bill must be durable before the caller is told the request succeeded."""
     model = tenant["aliases"]["itest-ok"]
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(model),
+    )
+    assert response.status_code == 200
 
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as http:
-            response = await http.post(
-                "/v1/chat/completions",
-                headers={"Authorization": f"Bearer {tenant['token']}"},
-                json=chat(model),
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(
+                select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model)
             )
-            assert response.status_code == 200
+        ).scalar_one_or_none()
+    assert row is not None, "ledger row must already be committed when the client got its 200"
+
+
+async def test_ledger_write_failure_returns_500(
+    client: httpx.AsyncClient, tenant: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Serving traffic without a bill is worse than failing the request."""
+
+    async def refuse(*_args: object, **_kwargs: object) -> None:
+        raise LedgerWriteFailed("simulated database outage")
+
+    monkeypatch.setattr(ledger_writer, "write_entry", refuse)
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(tenant["aliases"]["itest-ok"]),
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
 
     sessionmaker = get_sessionmaker(get_settings())
     async with sessionmaker() as session:
@@ -344,4 +372,42 @@ async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None
                 text("select count(*) from spend_logs where org_id = :org"), {"org": tenant["org_id"]}
             )
         ).scalar_one()
-    assert count >= 1
+    assert count == 0
+
+
+async def test_same_request_id_never_produces_two_bills(tenant: dict[str, object]) -> None:
+    """Internal retries reuse the request id; the second write must be a no-op, not a duplicate bill."""
+    request_id = uuid.uuid4()
+    entry = LedgerEntry(
+        request_id=request_id,
+        org_id=tenant["org_id"],
+        team_id=tenant["team_id"],
+        api_key_id=1,
+        key_name="retry-key",
+        alias="itest-ok",
+        deployment_id=None,
+        provider="mock",
+        upstream_model="ok",
+        stream=False,
+        attempts=1,
+        status="success",
+        http_status=200,
+        error_code=None,
+        input_tokens=10,
+        output_tokens=5,
+        cost_micros=29,
+    )
+
+    sessionmaker = get_sessionmaker(get_settings())
+    await write_entry(sessionmaker, entry)
+    await write_entry(sessionmaker, entry)
+
+    async with sessionmaker() as session:
+        rows = (
+            await session.execute(
+                text("select count(*), coalesce(sum(cost_micros), 0) from spend_logs where request_id = :rid"),
+                {"rid": request_id},
+            )
+        ).one()
+    assert rows[0] == 1
+    assert rows[1] == 29
