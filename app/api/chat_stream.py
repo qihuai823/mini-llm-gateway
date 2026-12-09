@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from uuid import UUID
@@ -35,6 +35,7 @@ async def stream_response(
     price: Price | None,
     started: float,
     reservation: Reservation | None = None,
+    priced_row: repos.DeploymentRow | None = None,
 ) -> Response:
     transport = Transport(request.app.state.http)
 
@@ -67,7 +68,8 @@ async def stream_response(
         return upstream
 
     upstream, row, _attempts = await run_with_fallback(settings, sequence, open_attempt)
-    price = await price_for(settings, row.provider, row.upstream_model) or price
+    if priced_row is None or (row.provider, row.upstream_model) != (priced_row.provider, priced_row.upstream_model):
+        price = await price_for(settings, row.provider, row.upstream_model) or price
 
     adapter = get_adapter(row.provider)
     state = StreamState()
@@ -137,4 +139,3 @@ async def _finish(
         output_tokens=usage.output_tokens,
         estimated=usage.source == "estimated",
     )
-

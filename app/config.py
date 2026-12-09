@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     spend_log_batch_size: int = 100
     spend_log_flush_ms: int = 200
+    spend_log_enabled: bool = True
 
     budget_rebuild_interval_s: int = 300
     budget_window_sweep_interval_s: int = 60

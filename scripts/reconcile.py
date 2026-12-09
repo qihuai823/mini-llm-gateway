@@ -1,0 +1,83 @@
+"""Recompute every priced ledger row and report rows whose stored cost disagrees."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.providers.base import Usage
+from app.store.db import get_sessionmaker
+from app.store.models import PriceVersion, SpendLog
+from app.usage.pricing import Price, compute_cost_micros
+
+
+@dataclass(frozen=True, slots=True)
+class Discrepancy:
+    spend_log_id: int
+    stored: int
+    recomputed: int
+
+
+async def main() -> int:
+    settings = get_settings()
+    sessionmaker = get_sessionmaker(settings)
+
+    async with sessionmaker() as session:
+        prices = {row.id: _price_of(row) for row in (await session.execute(select(PriceVersion))).scalars()}
+        rows = (await session.execute(select(SpendLog).where(SpendLog.price_version_id.is_not(None)))).scalars().all()
+
+    discrepancies: list[Discrepancy] = []
+    stored_total = 0
+    recomputed_total = 0
+
+    for row in rows:
+        price = prices.get(row.price_version_id or 0)
+        if price is None:
+            discrepancies.append(Discrepancy(row.id, row.cost_micros, -1))
+            continue
+        usage = Usage(
+            input_tokens=row.input_tokens,
+            cached_tokens=row.cached_tokens,
+            output_tokens=row.output_tokens,
+            reasoning_tokens=row.reasoning_tokens,
+            source="upstream",
+        )
+        recomputed = compute_cost_micros(usage, price)
+        stored_total += row.cost_micros
+        recomputed_total += recomputed
+        if recomputed != row.cost_micros:
+            discrepancies.append(Discrepancy(row.id, row.cost_micros, recomputed))
+
+    await _dispose()
+
+    print(f"priced rows:      {len(rows)}")
+    print(f"stored total:     {stored_total} micros")
+    print(f"recomputed total: {recomputed_total} micros")
+    print(f"discrepancies:    {len(discrepancies)}")
+    for item in discrepancies[:20]:
+        print(f"  spend_log {item.spend_log_id}: stored={item.stored} recomputed={item.recomputed}")
+    return 1 if discrepancies else 0
+
+
+def _price_of(row: PriceVersion) -> Price:
+    return Price(
+        version_id=row.id,
+        currency=row.currency,
+        input_micros_per_1m=row.input_micros_per_1m,
+        cached_micros_per_1m=row.cached_micros_per_1m,
+        output_micros_per_1m=row.output_micros_per_1m,
+        reasoning_micros_per_1m=row.reasoning_micros_per_1m,
+    )
+
+
+async def _dispose() -> None:
+    from app.store import db
+
+    await db.dispose()
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

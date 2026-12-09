@@ -316,9 +316,7 @@ async def test_failing_primary_falls_back_to_the_next_deployment(
     sessionmaker = get_sessionmaker(get_settings())
     async with sessionmaker() as session:
         row = (
-            await session.execute(
-                select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model)
-            )
+            await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
         ).scalar_one()
     assert row.status == "success"
     assert row.upstream_model == "ok"
@@ -347,4 +345,3 @@ async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None
             )
         ).scalar_one()
     assert count >= 1
-

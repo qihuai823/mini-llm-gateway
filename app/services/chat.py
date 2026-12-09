@@ -182,5 +182,3 @@ async def price_for(settings: Settings, provider: str, upstream_model: str) -> P
     """
     async with get_sessionmaker(settings)() as session:
         return await repos.resolve_price(session, provider, upstream_model)
-
-

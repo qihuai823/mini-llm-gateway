@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
@@ -113,5 +113,3 @@ async def _release(redis: Redis, deployment_id: int) -> None:
         await concurrency.release(redis, deployment_id)
     except Exception as exc:  # noqa: BLE001
         log_event("concurrency_release_failed", deployment_id=deployment_id, error=str(exc)[:150])
-
-

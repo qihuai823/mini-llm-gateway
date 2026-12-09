@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import random
@@ -108,6 +108,7 @@ async def chat_completions(request: Request) -> Response:
             raise
 
     sequence = order_candidates(deployments, _rng)
+    priced_row = deployments[0]
     if not sequence:
         error = GatewayError(ErrorCode.no_healthy_deployment, "no deployment available")
         record(
@@ -124,10 +125,30 @@ async def chat_completions(request: Request) -> Response:
     try:
         if body.stream:
             return await stream_response(
-                request, settings, request_id, principal, body, chat_request, sequence, price, started, reservation
+                request,
+                settings,
+                request_id,
+                principal,
+                body,
+                chat_request,
+                sequence,
+                price,
+                started,
+                reservation,
+                priced_row,
             )
         return await complete_response(
-            request, settings, request_id, principal, body, chat_request, sequence, price, started, reservation
+            request,
+            settings,
+            request_id,
+            principal,
+            body,
+            chat_request,
+            sequence,
+            price,
+            started,
+            reservation,
+            priced_row,
         )
     except GatewayError as exc:
         await settle_quota(settings, reservation, 0)
@@ -156,13 +177,15 @@ async def complete_response(
     price: Price | None,
     started: float,
     reservation: Reservation | None,
+    priced_row: repos.DeploymentRow,
 ) -> Response:
     async def attempt(row: repos.DeploymentRow) -> tuple[UpstreamResponse, int]:
         return await call_upstream(request, settings, row, chat_request, max_attempts=1)
 
     outcome, row, attempts = await run_with_fallback(settings, sequence, attempt)
     response, _ = outcome
-    price = await price_for(settings, row.provider, row.upstream_model) or price
+    if (row.provider, row.upstream_model) != (priced_row.provider, priced_row.upstream_model):
+        price = await price_for(settings, row.provider, row.upstream_model) or price
 
     adapter = get_adapter(row.provider)
     try:
@@ -199,5 +222,3 @@ async def complete_response(
         estimated=usage.source == "estimated",
     )
     return JSONResponse(content=payload)
-
-

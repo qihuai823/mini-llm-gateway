@@ -108,8 +108,6 @@ async def test_rate_limit_rejects_past_the_quota(redis) -> None:
     api_key_id = uuid.uuid4().int % 10**9
     now = utc_now()
 
-    allowed = [
-        await ratelimit.allow(redis, api_key_id, limit=2, window_seconds=60, now=now) for _ in range(3)
-    ]
+    allowed = [await ratelimit.allow(redis, api_key_id, limit=2, window_seconds=60, now=now) for _ in range(3)]
 
     assert allowed == [True, True, False]

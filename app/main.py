@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -94,4 +94,3 @@ def _request_id_of(request: Request) -> str:
 
 
 app = create_app()
-

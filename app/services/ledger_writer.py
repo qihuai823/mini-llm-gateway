@@ -34,7 +34,11 @@ def record(
     if usage is not None and price is None:
         log_event("pricing_missing", alias=alias, provider=row.provider if row else None)
 
-    get_ledger(get_settings()).record(
+    settings = get_settings()
+    if not settings.spend_log_enabled:
+        return cost
+
+    get_ledger(settings).record(
         LedgerEntry(
             request_id=request_id,
             org_id=principal.org_id,
