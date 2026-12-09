@@ -43,7 +43,7 @@ async def main() -> None:
     results: list[tuple[str, str, str]] = []
 
     async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as client:
 
             async def post(headers: dict[str, str], payload: dict[str, object]) -> httpx.Response:

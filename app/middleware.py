@@ -15,6 +15,10 @@ REQUEST_ID_HEADER = "x-request-id"
 RESPONSE_ID_HEADER = b"x-mini-request-id"
 
 
+class PayloadTooLarge(Exception):
+    pass
+
+
 def _request_id_of(headers: Headers) -> uuid.UUID:
     # Client supplied ids are not adopted: the ledger keys on this value, so letting
     # a caller pick it would let them collide with, or suppress, someone else's row.
@@ -46,6 +50,16 @@ class RequestContextMiddleware:
             return
 
         status_holder: dict[str, Any] = {"status": 0}
+        received = [0]
+
+        async def guarded_receive() -> Message:
+            # Content-Length is advisory: chunked requests declare nothing, so the real guard is here.
+            message = await receive()
+            if message["type"] == "http.request":
+                received[0] += len(message.get("body") or b"")
+                if received[0] > max_bytes:
+                    raise PayloadTooLarge
+            return message
 
         async def send_with_id(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -54,7 +68,12 @@ class RequestContextMiddleware:
             await send(message)
 
         try:
-            await self.app(scope, receive, send_with_id)
+            await self.app(scope, guarded_receive, send_with_id)
+        except PayloadTooLarge:
+            if status_holder["status"] == 0:
+                error = GatewayError(ErrorCode.payload_too_large, f"request body exceeds {max_bytes} bytes")
+                await _send_error(send, error, request_id.hex)
+                log_event("request.rejected", code=error.code.value)
         finally:
             log_event(
                 "request.completed",

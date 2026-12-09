@@ -7,6 +7,7 @@ import httpx
 import pytest
 from sqlalchemy import select, text
 
+import app.api.chat as chat_api
 from app.auth.virtual_key import generate_key
 from app.config import get_settings
 from app.main import app
@@ -128,7 +129,7 @@ async def tenant() -> dict[str, object]:
 @pytest.fixture
 async def client() -> httpx.AsyncClient:
     async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as http:
             yield http
 
@@ -184,13 +185,57 @@ async def test_model_without_access_returns_403(client: httpx.AsyncClient, tenan
 
 
 async def test_upstream_failure_is_mapped_and_recorded(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    model = tenant["aliases"]["itest-broken"]
     response = await client.post(
         "/v1/chat/completions",
         headers={"Authorization": f"Bearer {tenant['token']}"},
-        json=chat(tenant["aliases"]["itest-broken"]),
+        json=chat(model),
     )
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "upstream_error"
+
+    await asyncio.sleep(0.4)
+    sessionmaker = get_sessionmaker(get_settings())
+    async with sessionmaker() as session:
+        row = (
+            await session.execute(select(SpendLog).where(SpendLog.org_id == tenant["org_id"], SpendLog.alias == model))
+        ).scalar_one()
+    assert row.status == "failed"
+    assert row.attempts == 2
+    assert row.error_code == "upstream_error"
+
+
+async def test_chunked_body_over_limit_is_rejected(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
+    async def oversized():
+        for _ in range(3):
+            yield b"x" * 500_000
+
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}", "content-type": "application/json"},
+        content=oversized(),
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "payload_too_large"
+
+
+async def test_unhandled_exception_is_openai_shaped(
+    client: httpx.AsyncClient, tenant: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def explode(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("injected failure")
+
+    monkeypatch.setattr(chat_api, "resolve_target", explode)
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {tenant['token']}"},
+        json=chat(tenant["aliases"]["itest-ok"]),
+    )
+    assert response.status_code == 500
+    body = response.json()["error"]
+    assert body["code"] == "internal_error"
+    assert body["type"] == "api_error"
+    assert len(body["request_id"]) == 32
 
 
 async def test_missing_usage_falls_back_to_estimate(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
@@ -231,7 +276,7 @@ async def test_streaming_returns_sse_ordering(client: httpx.AsyncClient, tenant:
 async def test_buffered_rows_survive_shutdown(tenant: dict[str, object]) -> None:
     """The batch writer must flush on shutdown; losing the last rows would silently drop revenue."""
     model = tenant["aliases"]["itest-ok"]
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=transport, base_url="http://gw", timeout=30) as http:

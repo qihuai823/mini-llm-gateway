@@ -58,11 +58,26 @@ curl localhost:8080/health
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 75 passed（含 7 个真连库的集成测试）
+python -m pytest -q        # 77 passed（含 10 个真连库的集成测试）
 python -m ruff check .     # All checks passed
 python -m mypy app         # Success: no issues found
 python scripts/probe_deepseek.py   # 直连厂商，验证 8 项行为
 ```
+
+## 代码结构
+
+```
+app/api/        HTTP 层：路由、鉴权、两条响应路径（chat.py / chat_stream.py）
+app/services/   编排层：选路解析、上游调用、账本写入
+app/schemas/    请求校验
+app/routing/    选路策略
+app/providers/  适配器 + 传输层
+app/usage/      计费、账本、估算
+app/stream/     SSE 解析与中继
+app/store/      ORM 与仓储
+```
+
+单文件上限约 200 行；`api/` 不做业务判断，业务不直接碰 DB。
 
 ## 验证过的路径
 

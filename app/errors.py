@@ -136,13 +136,14 @@ def parse_retry_after(raw: str | None) -> float | None:
 
 
 class GatewayError(Exception):
-    __slots__ = ("code", "message", "status")
+    __slots__ = ("attempts", "code", "message", "status")
 
-    def __init__(self, code: ErrorCode, message: str, status: int | None = None) -> None:
+    def __init__(self, code: ErrorCode, message: str, status: int | None = None, attempts: int = 0) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
+        self.attempts = attempts
 
     @property
     def http_status(self) -> int:

@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from uuid import UUID
+
+from fastapi import Request
+from fastapi.responses import Response, StreamingResponse
+
+from app.auth.virtual_key import Principal
+from app.config import Settings
+from app.errors import ErrorCode, GatewayError, map_upstream, scrub_upstream_message
+from app.observability import log_event
+from app.providers.base import ChatRequest, ProviderAdapter, UpstreamTimeout, UpstreamUnavailable
+from app.providers.registry import get_adapter
+from app.providers.transport import Transport, UpstreamStream
+from app.schemas.chat import ChatCompletionBody
+from app.services.chat import build_call, estimated_usage, message_from_payload, timeouts_for
+from app.services.ledger_writer import record
+from app.store import repos
+from app.stream.relay import StreamState, relay
+from app.usage.pricing import Price
+
+
+async def stream_response(
+    request: Request,
+    settings: Settings,
+    request_id: UUID,
+    principal: Principal,
+    body: ChatCompletionBody,
+    chat_request: ChatRequest,
+    row: repos.DeploymentRow,
+    price: Price | None,
+    started: float,
+) -> Response:
+    call = build_call(settings, row, chat_request)
+    transport = Transport(request.app.state.http)
+    timeouts = timeouts_for(row.timeouts, settings)
+
+    try:
+        upstream = await transport.open_stream(call, timeouts=timeouts)
+    except UpstreamTimeout as exc:
+        raise GatewayError(
+            ErrorCode.upstream_timeout,
+            scrub_upstream_message(str(exc)) or "upstream timeout",
+            attempts=1,
+        ) from exc
+    except UpstreamUnavailable as exc:
+        raise GatewayError(
+            ErrorCode.upstream_error,
+            scrub_upstream_message(str(exc)) or "upstream unavailable",
+            attempts=1,
+        ) from exc
+
+    if upstream.status != 200:
+        raise GatewayError(
+            map_upstream(row.provider, upstream.status),
+            message_from_payload(upstream.body),
+            attempts=1,
+        )
+
+    adapter = get_adapter(row.provider)
+    state = StreamState()
+
+    async def generate() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in relay(upstream.chunks, request, started, state):
+                yield chunk
+        finally:
+            await _finish(upstream, adapter, state, chat_request, request_id, principal, body, row, price, started)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+    )
+
+
+async def _finish(
+    upstream: UpstreamStream,
+    adapter: ProviderAdapter,
+    state: StreamState,
+    chat_request: ChatRequest,
+    request_id: UUID,
+    principal: Principal,
+    body: ChatCompletionBody,
+    row: repos.DeploymentRow,
+    price: Price | None,
+    started: float,
+) -> None:
+    try:
+        await upstream.close()
+    except Exception as exc:  # noqa: BLE001  # closing a dead stream must never fail the ledger write
+        log_event("stream.close_failed", error=str(exc)[:200])
+
+    usage = (
+        adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
+    )
+    record(
+        request_id,
+        principal,
+        status="cancelled" if state.aborted else "success",
+        alias=body.model,
+        row=row,
+        stream=True,
+        attempts=1,
+        http_status=200,
+        usage=usage,
+        price=price,
+        incomplete=state.aborted or not state.finished,
+        ttft_ms=state.ttft_ms,
+        started=started,
+    )
+    log_event(
+        "chat.stream_finished",
+        team_id=principal.team_id,
+        alias=body.model,
+        events=state.events,
+        aborted=state.aborted,
+        finished=state.finished,
+        ttft_ms=state.ttft_ms,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        estimated=usage.source == "estimated",
+    )

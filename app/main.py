@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, Request
@@ -9,9 +10,9 @@ from fastapi.responses import JSONResponse
 
 from app.api import chat, health
 from app.config import Settings, get_settings
-from app.errors import GatewayError
+from app.errors import ErrorCode, GatewayError
 from app.middleware import RequestContextMiddleware
-from app.observability import configure_logging, request_id_var
+from app.observability import configure_logging, log_event, request_id_var
 from app.store import db
 from app.usage.ledger import get_ledger, stop_ledger
 
@@ -44,14 +45,31 @@ def create_app() -> FastAPI:
     app = FastAPI(title="mini-llm-gateway", version="0.1.0", lifespan=lifespan)
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(GatewayError, gateway_error_handler)
+    app.add_exception_handler(Exception, unhandled_error_handler)
     app.include_router(health.router)
     app.include_router(chat.router)
     return app
 
 
-async def gateway_error_handler(_: Request, exc: Exception) -> JSONResponse:
+async def gateway_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, GatewayError)
-    return JSONResponse(exc.to_body(request_id_var.get()), status_code=exc.http_status)
+    return JSONResponse(exc.to_body(_request_id_of(request)), status_code=exc.http_status)
+
+
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Anything not modelled as a GatewayError still has to look like an OpenAI error to the caller."""
+    request_id = _request_id_of(request)
+    log_event("unhandled_exception", error=f"{type(exc).__name__}: {exc}"[:300])
+    error = GatewayError(ErrorCode.internal_error, "internal server error")
+    return JSONResponse(error.to_body(request_id), status_code=error.http_status)
+
+
+def _request_id_of(request: Request) -> str:
+    # The outermost error middleware runs after our context variable is reset, so scope state wins.
+    value = getattr(request.state, "request_id", None)
+    if isinstance(value, UUID):
+        return value.hex
+    return request_id_var.get()
 
 
 app = create_app()
