@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.virtual_key import KeyRecord
+from app.store.models import ApiKey, Deployment, ModelAccess, ModelAlias, ProviderCredential, Team
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentRow:
+    deployment_id: int
+    priority: int
+    weight: int
+    provider: str
+    upstream_model: str
+    base_url: str
+    secret_cipher: bytes
+    timeouts: dict[str, object]
+    max_concurrency: int
+
+
+class AliasNotFound(Exception):
+    pass
+
+
+class AliasNotAllowed(Exception):
+    pass
+
+
+class NoDeployment(Exception):
+    pass
+
+
+async def fetch_key_record(session: AsyncSession, key_hash: bytes) -> KeyRecord | None:
+    stmt = (
+        select(ApiKey.id, ApiKey.name, ApiKey.status, ApiKey.expires_at, Team.org_id, Team.id)
+        .join(Team, Team.id == ApiKey.team_id)
+        .where(ApiKey.key_hash == key_hash)
+    )
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        return None
+    return KeyRecord(
+        api_key_id=row[0],
+        key_name=row[1],
+        status=row[2],
+        expires_at=row[3],
+        org_id=row[4],
+        team_id=row[5],
+    )
+
+
+async def resolve_org_alias(session: AsyncSession, org_id: int, alias: str) -> ModelAlias:
+    stmt = select(ModelAlias).where(ModelAlias.org_id == org_id, ModelAlias.alias == alias)
+    found = (await session.execute(stmt)).scalar_one_or_none()
+    if found is None:
+        raise AliasNotFound(alias)
+    return found
+
+
+async def team_can_access(session: AsyncSession, team_id: int, alias_id: int) -> bool:
+    stmt = select(ModelAccess.id).where(ModelAccess.team_id == team_id, ModelAccess.alias_id == alias_id)
+    return (await session.execute(stmt)).first() is not None
+
+
+async def load_deployments(session: AsyncSession, alias_id: int, org_id: int) -> list[DeploymentRow]:
+    stmt = (
+        select(
+            Deployment.id,
+            Deployment.priority,
+            Deployment.weight,
+            ProviderCredential.provider,
+            Deployment.upstream_model,
+            ProviderCredential.base_url,
+            ProviderCredential.secret_cipher,
+            Deployment.timeouts,
+            Deployment.max_concurrency,
+        )
+        .join(ProviderCredential, ProviderCredential.id == Deployment.credential_id)
+        .where(
+            Deployment.alias_id == alias_id,
+            Deployment.status == "active",
+            ProviderCredential.status == "active",
+            ProviderCredential.org_id == org_id,
+        )
+        .order_by(Deployment.priority, Deployment.id)
+    )
+    rows = (await session.execute(stmt)).all()
+    if not rows:
+        raise NoDeployment(f"alias_id={alias_id}")
+    return [
+        DeploymentRow(
+            deployment_id=row[0],
+            priority=row[1],
+            weight=row[2],
+            provider=row[3],
+            upstream_model=row[4],
+            base_url=row[5],
+            secret_cipher=row[6],
+            timeouts=row[7] or {},
+            max_concurrency=row[8],
+        )
+        for row in rows
+    ]

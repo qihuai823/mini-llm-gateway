@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from app.providers.base import ChatRequest, MockBehavior, UpstreamCall, Usage
+
+DEFAULT_BODY: dict[str, Any] = {
+    "id": "chatcmpl-mock",
+    "object": "chat.completion",
+    "created": 0,
+    "model": "mock",
+    "choices": [
+        {
+            "index": 0,
+            "message": {"role": "assistant", "content": "mock reply"},
+            "finish_reason": "stop",
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "prompt_cache_hit_tokens": 4,
+        "completion_tokens_details": {"reasoning_tokens": 0},
+    },
+}
+
+BEHAVIORS: dict[str, MockBehavior] = {
+    "ok": MockBehavior(),
+    "slow": MockBehavior(delay_ms=1500),
+    "rate-limit": MockBehavior(status=429),
+    "server-error": MockBehavior(status=500),
+    "empty": MockBehavior(empty_body=True),
+    "bad-json": MockBehavior(invalid_json=True),
+}
+
+
+class MockAdapter:
+    """Fault-injecting upstream. The behavior is carried by the deployment's upstream_model."""
+
+    name = "mock"
+
+    def prepare(
+        self,
+        *,
+        base_url: str,
+        secret: str,
+        upstream_model: str,
+        request: ChatRequest,
+    ) -> UpstreamCall:
+        behavior = BEHAVIORS.get(upstream_model, MockBehavior())
+        return UpstreamCall(
+            provider=self.name,
+            url="mock://upstream",
+            headers={},
+            json_body={"model": upstream_model},
+            mock=behavior,
+        )
+
+    def normalize_usage(self, raw: Mapping[str, Any]) -> Usage:
+        input_tokens = int(raw.get("prompt_tokens") or 0)
+        cached = min(int(raw.get("prompt_cache_hit_tokens") or 0), input_tokens)
+        output = int(raw.get("completion_tokens") or 0)
+        details = raw.get("completion_tokens_details")
+        reasoning = 0
+        if isinstance(details, Mapping):
+            reasoning = min(int(details.get("reasoning_tokens") or 0), output)
+        return Usage(
+            input_tokens=input_tokens,
+            cached_tokens=cached,
+            output_tokens=output,
+            reasoning_tokens=reasoning,
+            source="upstream",
+        )

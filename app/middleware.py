@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.config import get_settings
+from app.errors import ErrorCode, GatewayError
+from app.observability import log_event, request_id_var
+
+REQUEST_ID_HEADER = "x-request-id"
+RESPONSE_ID_HEADER = b"x-mini-request-id"
+
+
+class RequestContextMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(scope=scope)
+        request_id = headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
+        token = request_id_var.set(request_id)
+        started = time.perf_counter()
+
+        declared_length = headers.get("content-length")
+        max_bytes = get_settings().request_max_bytes
+        if declared_length is not None and declared_length.isdigit() and int(declared_length) > max_bytes:
+            error = GatewayError(ErrorCode.payload_too_large, f"request body exceeds {max_bytes} bytes")
+            await _send_error(send, error, request_id)
+            log_event("request.rejected", code=error.code.value)
+            request_id_var.reset(token)
+            return
+
+        status_holder: dict[str, Any] = {"status": 0}
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                status_holder["status"] = message["status"]
+                MutableHeaders(scope=message).append(RESPONSE_ID_HEADER.decode(), request_id)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            log_event(
+                "request.completed",
+                method=scope.get("method"),
+                path=scope.get("path"),
+                status=status_holder["status"],
+                duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            )
+            request_id_var.reset(token)
+
+
+async def _send_error(send: Send, error: GatewayError, request_id: str) -> None:
+    import json
+
+    body = json.dumps(error.to_body(request_id)).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": error.http_status,
+            "headers": [(b"content-type", b"application/json"), (RESPONSE_ID_HEADER, request_id.encode())],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})

@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="MINI_GW_", env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+asyncpg://mini:mini@localhost:5432/mini_gw"
+    redis_url: str = "redis://localhost:6379/0"
+    master_key: str = "dev-master-key-change-me"
+    encryption_key: str = ""
+
+    log_level: str = "INFO"
+    request_max_bytes: int = 1_048_576
+    enable_http2: bool = True
+
+    key_cache_local_ttl_s: int = 5
+    key_cache_local_size: int = 10_000
+    key_cache_redis_ttl_s: int = 30
+
+    reserve_ttl_s: int = 900
+    max_reserve_micros: int = 5_000_000
+    default_max_tokens: int = 1024
+
+    spend_log_batch_size: int = 100
+    spend_log_flush_ms: int = 200
+
+    budget_rebuild_interval_s: int = 300
+    budget_window_sweep_interval_s: int = 60
+
+    connect_timeout_ms: int = 3_000
+    ttfb_timeout_ms: int = 30_000
+    idle_timeout_ms: int = 60_000
+    total_timeout_ms: int = 600_000
+
+    max_upstream_attempts: int = 2
+
+    @property
+    def allow_loopback_upstream(self) -> bool:
+        return self.encryption_key == ""
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
