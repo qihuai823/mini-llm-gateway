@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.virtual_key import KeyRecord
-from app.store.models import ApiKey, Deployment, ModelAccess, ModelAlias, ProviderCredential, Team
+from app.store.models import (
+    ApiKey,
+    Deployment,
+    ModelAccess,
+    ModelAlias,
+    PriceVersion,
+    ProviderCredential,
+    Team,
+)
+from app.usage.pricing import Price
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,3 +115,28 @@ async def load_deployments(session: AsyncSession, alias_id: int, org_id: int) ->
         )
         for row in rows
     ]
+
+
+async def resolve_price(session: AsyncSession, provider: str, upstream_model: str) -> Price | None:
+    stmt = (
+        select(PriceVersion)
+        .where(
+            PriceVersion.provider == provider,
+            PriceVersion.upstream_model == upstream_model,
+            PriceVersion.is_active.is_(True),
+            PriceVersion.effective_from <= datetime.now(UTC),
+        )
+        .order_by(PriceVersion.version.desc())
+        .limit(1)
+    )
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        return None
+    return Price(
+        version_id=row.id,
+        currency=row.currency,
+        input_micros_per_1m=row.input_micros_per_1m,
+        cached_micros_per_1m=row.cached_micros_per_1m,
+        output_micros_per_1m=row.output_micros_per_1m,
+        reasoning_micros_per_1m=row.reasoning_micros_per_1m,
+    )

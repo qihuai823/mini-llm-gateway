@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import time
 from typing import Any
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,12 +25,16 @@ from app.errors import (
     should_retry_status,
 )
 from app.observability import log_event
-from app.providers.base import ChatRequest, Timeouts, UpstreamTimeout, UpstreamUnavailable
+from app.providers.base import ChatRequest, Timeouts, UpstreamTimeout, UpstreamUnavailable, Usage
 from app.providers.registry import UnknownProvider, get_adapter
 from app.providers.transport import Transport, UpstreamResponse
 from app.routing.selector import Candidate, NoCandidate, pick
 from app.store import repos
 from app.store.db import get_sessionmaker
+from app.stream.relay import StreamState, relay
+from app.usage.estimate import estimate_messages_tokens, estimate_tokens
+from app.usage.ledger import LedgerEntry, get_ledger
+from app.usage.pricing import Price, compute_cost_micros
 
 router = APIRouter()
 
@@ -128,32 +134,94 @@ def timeouts_for(raw: dict[str, object], settings: Settings) -> Timeouts:
     )
 
 
-def upstream_message(response: UpstreamResponse) -> str:
+def message_from_payload(raw: bytes) -> str:
     try:
-        payload = json.loads(response.body)
+        payload = json.loads(raw)
     except json.JSONDecodeError:
-        return scrub_upstream_message(response.body.decode("utf-8", "replace")) or "upstream error"
+        return scrub_upstream_message(raw.decode("utf-8", "replace")) or "upstream error"
     if isinstance(payload, dict):
         error = payload.get("error")
         if isinstance(error, dict) and isinstance(error.get("message"), str):
             return scrub_upstream_message(error["message"])
-    return scrub_upstream_message(response.body.decode("utf-8", "replace")) or "upstream error"
+    return scrub_upstream_message(raw.decode("utf-8", "replace")) or "upstream error"
+
+
+def record(
+    request_id: UUID,
+    principal: Principal,
+    *,
+    status: str,
+    alias: str | None,
+    row: repos.DeploymentRow | None = None,
+    stream: bool = False,
+    attempts: int = 0,
+    http_status: int | None = None,
+    error_code: ErrorCode | None = None,
+    usage: Usage | None = None,
+    price: Price | None = None,
+    incomplete: bool = False,
+    ttft_ms: int | None = None,
+    started: float | None = None,
+) -> None:
+    cost = compute_cost_micros(usage, price) if usage is not None and price is not None else 0
+    if usage is not None and price is None:
+        log_event("pricing_missing", alias=alias, provider=row.provider if row else None)
+
+    get_ledger(get_settings()).record(
+        LedgerEntry(
+            request_id=request_id,
+            org_id=principal.org_id,
+            team_id=principal.team_id,
+            api_key_id=principal.api_key_id,
+            key_name=principal.key_name,
+            alias=alias,
+            deployment_id=row.deployment_id if row else None,
+            provider=row.provider if row else None,
+            upstream_model=row.upstream_model if row else None,
+            stream=stream,
+            attempts=attempts,
+            status=status,
+            http_status=http_status,
+            error_code=error_code.value if error_code else None,
+            input_tokens=usage.input_tokens if usage else 0,
+            cached_tokens=usage.cached_tokens if usage else 0,
+            output_tokens=usage.output_tokens if usage else 0,
+            reasoning_tokens=usage.reasoning_tokens if usage else 0,
+            usage_semantics=usage.semantics() if usage else {},
+            estimated=bool(usage and usage.source == "estimated"),
+            incomplete=incomplete,
+            price_version_id=price.version_id if price else None,
+            cost_micros=cost,
+            currency=price.currency if price else "CNY",
+            ttft_ms=ttft_ms,
+            latency_ms=int((time.perf_counter() - started) * 1000) if started else None,
+        )
+    )
+
+
+async def resolve_target(
+    session: AsyncSession, principal: Principal, model: str
+) -> tuple[repos.ModelAliasRow, list[repos.DeploymentRow], Price | None]:
+    alias = await repos.resolve_org_alias(session, principal.org_id, model)
+    if not await repos.team_can_access(session, principal.team_id, alias.id):
+        raise GatewayError(ErrorCode.model_not_allowed, f"team is not allowed to use {model!r}")
+
+    deployments = await repos.load_deployments(session, alias.id, principal.org_id)
+    first = deployments[0]
+    price = await repos.resolve_price(session, first.provider, first.upstream_model)
+    return alias, deployments, price
 
 
 async def call_upstream(
     request: Request,
     settings: Settings,
     row: repos.DeploymentRow,
-    adapter_provider: str,
     chat_request: ChatRequest,
 ) -> tuple[UpstreamResponse, int]:
-    adapter = get_adapter(adapter_provider)
+    adapter = get_adapter(row.provider)
     secret = decrypt(settings, row.secret_cipher) if row.secret_cipher else ""
     call = adapter.prepare(
-        base_url=row.base_url,
-        secret=secret,
-        upstream_model=row.upstream_model,
-        request=chat_request,
+        base_url=row.base_url, secret=secret, upstream_model=row.upstream_model, request=chat_request
     )
     transport = Transport(request.app.state.http)
     timeouts = timeouts_for(row.timeouts, settings)
@@ -185,10 +253,7 @@ async def call_upstream(
                 await asyncio.sleep(min(retry_after, 2.0))
             continue
 
-        raise GatewayError(
-            map_upstream(row.provider, response.status),
-            upstream_message(response),
-        )
+        raise GatewayError(map_upstream(row.provider, response.status), message_from_payload(response.body))
 
     raise GatewayError(ErrorCode.upstream_error, scrub_upstream_message(str(last_error)) or "upstream failed")
 
@@ -196,6 +261,8 @@ async def call_upstream(
 @router.post("/v1/chat/completions")
 async def chat_completions(request: Request) -> Response:
     settings = get_settings()
+    started = time.perf_counter()
+    request_id: UUID = getattr(request.state, "request_id", None) or uuid4()
     sessionmaker = get_sessionmaker(settings)
 
     async with sessionmaker() as session:
@@ -203,45 +270,124 @@ async def chat_completions(request: Request) -> Response:
         body = parse_body(await read_json(request, settings))
         chat_request = to_chat_request(body)
 
-        if body.stream:
-            raise GatewayError(ErrorCode.invalid_request, "stream=true is not enabled yet, use stream=false")
-
         try:
-            alias = await repos.resolve_org_alias(session, principal.org_id, body.model)
-        except repos.AliasNotFound as exc:
-            raise GatewayError(ErrorCode.model_not_found, f"model {body.model!r} not found") from exc
+            alias, deployments, price = await resolve_target(session, principal, body.model)
+        except GatewayError as exc:
+            record(
+                request_id,
+                principal,
+                status="rejected",
+                alias=body.model,
+                http_status=exc.http_status,
+                error_code=exc.code,
+                started=started,
+            )
+            raise
 
-        if not await repos.team_can_access(session, principal.team_id, alias.id):
-            raise GatewayError(ErrorCode.model_not_allowed, f"team is not allowed to use {body.model!r}")
-
-        try:
-            deployments = await repos.load_deployments(session, alias.id, principal.org_id)
-        except repos.NoDeployment as exc:
-            raise GatewayError(ErrorCode.no_healthy_deployment, f"no healthy deployment for {body.model!r}") from exc
-
-        by_id = {row.deployment_id: row for row in deployments}
-        candidates = [Candidate(row.deployment_id, row.priority, row.weight) for row in deployments]
-        try:
-            chosen = pick(candidates, _rng)
-        except NoCandidate as exc:
-            raise GatewayError(ErrorCode.no_healthy_deployment, "no deployment available") from exc
+    candidates = [Candidate(row.deployment_id, row.priority, row.weight) for row in deployments]
+    by_id = {row.deployment_id: row for row in deployments}
+    try:
+        chosen = pick(candidates, _rng)
+    except NoCandidate as exc:
+        error = GatewayError(ErrorCode.no_healthy_deployment, "no deployment available")
+        record(
+            request_id,
+            principal,
+            status="rejected",
+            alias=body.model,
+            http_status=error.http_status,
+            error_code=error.code,
+            started=started,
+        )
+        raise error from exc
 
     row = by_id[chosen.deployment_id]
+
     try:
         get_adapter(row.provider)
     except UnknownProvider as exc:
-        raise GatewayError(ErrorCode.internal_error, f"provider {row.provider!r} is not registered") from exc
+        error = GatewayError(ErrorCode.internal_error, f"provider {row.provider!r} is not registered")
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            http_status=500,
+            error_code=error.code,
+            started=started,
+        )
+        raise error from exc
 
-    response, attempts = await call_upstream(request, settings, row, row.provider, chat_request)
+    if body.stream:
+        return await stream_response(
+            request, settings, request_id, principal, body, chat_request, alias, row, price, started
+        )
+
+    return await complete_response(
+        request, settings, request_id, principal, body, chat_request, alias, row, price, started
+    )
+
+
+async def complete_response(
+    request: Request,
+    settings: Settings,
+    request_id: UUID,
+    principal: Principal,
+    body: ChatCompletionBody,
+    chat_request: ChatRequest,
+    alias: repos.ModelAliasRow,
+    row: repos.DeploymentRow,
+    price: Price | None,
+    started: float,
+) -> Response:
+    try:
+        response, attempts = await call_upstream(request, settings, row, chat_request)
+    except GatewayError as exc:
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            attempts=0,
+            http_status=exc.http_status,
+            error_code=exc.code,
+            started=started,
+        )
+        raise
+
     adapter = get_adapter(row.provider)
-
     try:
         payload = json.loads(response.body)
     except json.JSONDecodeError as exc:
-        raise GatewayError(ErrorCode.upstream_error, "upstream returned invalid JSON") from exc
+        error = GatewayError(ErrorCode.upstream_error, "upstream returned invalid JSON")
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            attempts=attempts,
+            http_status=502,
+            error_code=error.code,
+            started=started,
+        )
+        raise error from exc
 
-    usage_raw = payload.get("usage") if isinstance(payload, dict) else None
-    usage = adapter.normalize_usage(usage_raw) if isinstance(usage_raw, dict) else None
+    usage = usage_of(adapter, payload, chat_request)
+    record(
+        request_id,
+        principal,
+        status="success",
+        alias=body.model,
+        row=row,
+        attempts=attempts,
+        http_status=200,
+        usage=usage,
+        price=price,
+        started=started,
+    )
 
     log_event(
         "chat.completed",
@@ -250,8 +396,153 @@ async def chat_completions(request: Request) -> Response:
         deployment_id=row.deployment_id,
         provider=row.provider,
         attempts=attempts,
-        input_tokens=usage.input_tokens if usage else 0,
-        output_tokens=usage.output_tokens if usage else 0,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        estimated=usage.source == "estimated",
+    )
+    return JSONResponse(content=payload)
+
+
+def usage_of(adapter: Any, payload: Any, chat_request: ChatRequest) -> Usage:
+    raw = payload.get("usage") if isinstance(payload, dict) else None
+    if isinstance(raw, dict):
+        return adapter.normalize_usage(raw)
+    return estimated_usage(chat_request, extracted_text(payload))
+
+
+def extracted_text(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    first = choices[0]
+    message = first.get("message") if isinstance(first, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, str) else ""
+
+
+def estimated_usage(chat_request: ChatRequest, text: str) -> Usage:
+    return Usage(
+        input_tokens=estimate_messages_tokens(list(chat_request.messages)),
+        output_tokens=estimate_tokens(text),
+        source="estimated",
     )
 
-    return JSONResponse(content=payload)
+
+async def stream_response(
+    request: Request,
+    settings: Settings,
+    request_id: UUID,
+    principal: Principal,
+    body: ChatCompletionBody,
+    chat_request: ChatRequest,
+    alias: repos.ModelAliasRow,
+    row: repos.DeploymentRow,
+    price: Price | None,
+    started: float,
+) -> Response:
+    adapter = get_adapter(row.provider)
+    secret = decrypt(settings, row.secret_cipher) if row.secret_cipher else ""
+    call = adapter.prepare(
+        base_url=row.base_url, secret=secret, upstream_model=row.upstream_model, request=chat_request
+    )
+    transport = Transport(request.app.state.http)
+    timeouts = timeouts_for(row.timeouts, settings)
+
+    try:
+        upstream = await transport.open_stream(call, timeouts=timeouts)
+    except UpstreamTimeout as exc:
+        error = GatewayError(ErrorCode.upstream_timeout, scrub_upstream_message(str(exc)) or "upstream timeout")
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            stream=True,
+            http_status=504,
+            error_code=error.code,
+            started=started,
+        )
+        raise error from exc
+    except UpstreamUnavailable as exc:
+        error = GatewayError(ErrorCode.upstream_error, scrub_upstream_message(str(exc)) or "upstream unavailable")
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            stream=True,
+            http_status=502,
+            error_code=error.code,
+            started=started,
+        )
+        raise error from exc
+
+    if upstream.status != 200:
+        error = GatewayError(map_upstream(row.provider, upstream.status), message_from_payload(upstream.body))
+        record(
+            request_id,
+            principal,
+            status="failed",
+            alias=body.model,
+            row=row,
+            stream=True,
+            http_status=error.http_status,
+            error_code=error.code,
+            started=started,
+        )
+        raise error
+
+    state = StreamState()
+
+    async def generate() -> Any:
+        try:
+            async for chunk in relay(upstream.chunks, request, started, state):
+                yield chunk
+        finally:
+            try:
+                await upstream.close()
+            except Exception as exc:
+                log_event("stream.close_failed", error=str(exc)[:200])
+            usage = (
+                adapter.normalize_usage(state.usage)
+                if state.usage is not None
+                else estimated_usage(chat_request, state.text)
+            )
+            status = "cancelled" if state.aborted else "success"
+            record(
+                request_id,
+                principal,
+                status=status,
+                alias=body.model,
+                row=row,
+                stream=True,
+                attempts=1,
+                http_status=200,
+                usage=usage,
+                price=price,
+                incomplete=state.aborted or not state.finished,
+                ttft_ms=state.ttft_ms,
+                started=started,
+            )
+            log_event(
+                "chat.stream_finished",
+                team_id=principal.team_id,
+                alias=body.model,
+                events=state.events,
+                aborted=state.aborted,
+                finished=state.finished,
+                ttft_ms=state.ttft_ms,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                estimated=usage.source == "estimated",
+            )
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+    )

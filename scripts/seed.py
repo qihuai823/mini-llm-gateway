@@ -19,6 +19,7 @@ from app.store.models import (
     Organization,
     PriceVersion,
     ProviderCredential,
+    SpendLog,
     Team,
 )
 
@@ -53,7 +54,9 @@ async def main(force: bool = False) -> None:
             print("database already seeded, pass --force to reset")
             return
         if force:
+            print("--force wipes spend_logs too")
             tables = (
+                SpendLog,
                 Budget,
                 ModelAccess,
                 Deployment,
@@ -80,6 +83,7 @@ async def main(force: bool = False) -> None:
             ModelAlias(org_id=org.id, alias="chat-fast", description="cheap general model"),
             ModelAlias(org_id=org.id, alias="chat-think", description="reasoning model"),
             ModelAlias(org_id=org.id, alias="chat-mock", description="mock upstream for tests"),
+            ModelAlias(org_id=org.id, alias="chat-fail", description="mock upstream that always rate limits"),
         ]
         session.add_all(aliases)
         await session.flush()
@@ -160,6 +164,14 @@ async def main(force: bool = False) -> None:
                 priority=2,
                 weight=1,
             ),
+            Deployment(
+                alias_id=by_alias["chat-fail"].id,
+                credential_id=mock_cred.id,
+                upstream_model="rate-limit",
+                tier="test",
+                priority=1,
+                weight=1,
+            ),
         ]
         session.add_all(deployments)
 
@@ -167,6 +179,7 @@ async def main(force: bool = False) -> None:
             [
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-fast"].id),
                 ModelAccess(team_id=platform.id, alias_id=by_alias["chat-mock"].id),
+                ModelAccess(team_id=platform.id, alias_id=by_alias["chat-fail"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-fast"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-think"].id),
                 ModelAccess(team_id=research.id, alias_id=by_alias["chat-mock"].id),
@@ -187,6 +200,20 @@ async def main(force: bool = False) -> None:
                     effective_from=datetime.now(UTC),
                 )
             )
+
+        session.add(
+            PriceVersion(
+                provider="mock",
+                upstream_model="ok",
+                version=1,
+                currency="CNY",
+                input_micros_per_1m=2_000_000,
+                cached_micros_per_1m=500_000,
+                output_micros_per_1m=3_000_000,
+                reasoning_micros_per_1m=None,
+                effective_from=datetime.now(UTC),
+            )
+        )
 
         session.add(
             Budget(

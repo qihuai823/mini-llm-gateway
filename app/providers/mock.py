@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -72,3 +73,27 @@ class MockAdapter:
             reasoning_tokens=reasoning,
             source="upstream",
         )
+
+
+STREAM_WORDS: tuple[str, ...] = ("mock ", "reply ", "streamed ", "in ", "pieces")
+
+
+def _frame(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
+
+
+def stream_frames(delay_ms: int = 0) -> list[str]:
+    frames = [
+        _frame(
+            {
+                "id": "chatcmpl-mock",
+                "object": "chat.completion.chunk",
+                "choices": [{"index": 0, "delta": {"content": word}}],
+            }
+        )
+        for word in STREAM_WORDS
+    ]
+    frames.append(_frame({"id": "chatcmpl-mock", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
+    frames.append(_frame({"id": "chatcmpl-mock", "choices": [], "usage": DEFAULT_BODY["usage"]}))
+    frames.append("data: [DONE]\n\n")
+    return frames

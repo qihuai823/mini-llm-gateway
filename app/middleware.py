@@ -15,6 +15,16 @@ REQUEST_ID_HEADER = "x-request-id"
 RESPONSE_ID_HEADER = b"x-mini-request-id"
 
 
+def _request_id_of(headers: Headers) -> uuid.UUID:
+    raw = headers.get(REQUEST_ID_HEADER)
+    if raw:
+        try:
+            return uuid.UUID(raw)
+        except ValueError:
+            pass
+    return uuid.uuid4()
+
+
 class RequestContextMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -25,16 +35,16 @@ class RequestContextMiddleware:
             return
 
         headers = Headers(scope=scope)
-        request_id = headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex
+        request_id = _request_id_of(headers)
         scope.setdefault("state", {})["request_id"] = request_id
-        token = request_id_var.set(request_id)
+        token = request_id_var.set(request_id.hex)
         started = time.perf_counter()
 
         declared_length = headers.get("content-length")
         max_bytes = get_settings().request_max_bytes
         if declared_length is not None and declared_length.isdigit() and int(declared_length) > max_bytes:
             error = GatewayError(ErrorCode.payload_too_large, f"request body exceeds {max_bytes} bytes")
-            await _send_error(send, error, request_id)
+            await _send_error(send, error, request_id.hex)
             log_event("request.rejected", code=error.code.value)
             request_id_var.reset(token)
             return
@@ -44,7 +54,7 @@ class RequestContextMiddleware:
         async def send_with_id(message: Message) -> None:
             if message["type"] == "http.response.start":
                 status_holder["status"] = message["status"]
-                MutableHeaders(scope=message).append(RESPONSE_ID_HEADER.decode(), request_id)
+                MutableHeaders(scope=message).append(RESPONSE_ID_HEADER.decode(), request_id.hex)
             await send(message)
 
         try:

@@ -28,8 +28,8 @@ curl localhost:8080/health
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
 | M0 | DeepSeek 8 项行为实测 | 待做（需要真实 key） |
-| M1 | 骨架 / 建表 / adapter / 鉴权 / 非流式打通 | 代码完成，DB 通路待验证 |
-| M2 | 流式 + 计费 | 未开始 |
+| M1 | 骨架 / 建表 / adapter / 鉴权 / 非流式打通 | 完成 |
+| M2 | 流式 + 计费 + 账本 | 完成 |
 | M3 | 预算 + 限流 | 未开始 |
 | M4 | 路由 + 断路器 | 未开始 |
 | M5 | 压测 + 对账 + 文档 | 未开始 |
@@ -40,23 +40,36 @@ curl localhost:8080/health
 - provider 适配层：`deepseek`（真实）+ `mock`（可注入 429/500/空响应/坏 JSON/慢响应）
 - 虚拟 Key 鉴权：sha256 摘要 + 本地 TTL 缓存 + 吊销与过期分开报错 + `evict_and_broadcast`
 - 选路：优先级分组 + 组内加权随机
-- `POST /v1/chat/completions`（非流式）：鉴权 → 别名解析 → 白名单 → 选路 → 上游调用 → 用量归一
+- `POST /v1/chat/completions`（流式 + 非流式）
+- 流式中继：SSE 逐事件解析、TTFT 记录、客户端断连检测、断连即取消上游
+- 计费：`cached ⊆ input`、`reasoning ⊆ output` 两条不变量，整数微元，向上取整到微元
+- 账本：全量记录（success / failed / rejected），批量异步落库，含 TTFT 与延迟
 - 上游容错：连接失败/超时重试、429 短退避重试、错误映射、错误消息清洗
 - 错误码体系：统一 OpenAI 兼容响应体，provider 覆盖映射，重试判定单一入口
 - SSRF 防护：协议、私网、环回、链路本地、URL 内嵌凭证
 - 请求上下文：request_id 贯穿、响应头回带、结构化日志、1MB 请求体上限
-- seed 脚本：1 组织 / 2 团队 / 3 个虚拟 Key / 3 个别名 / 5 个部署 / 价格 / 预算
+- seed 脚本：1 组织 / 2 团队 / 3 个虚拟 Key / 4 个别名 / 6 个部署 / 价格 / 预算
 
 ## 尚未实现
 
-SSE 流式中继、计费结算、预算预扣、断路器三态、管理面 API。这些是 M2–M4 的内容。
+预算预扣与限流（Redis Lua）、断路器三态、管理面 API。这些是 M3–M4 的内容。
 
 ## 开发
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m pytest -q        # 48 passed
+python -m pytest -q        # 68 passed
 python -m ruff check .     # All checks passed
+```
+
+## 验证过的路径
+
+```
+200  正常请求 / 流式请求        → 账本 cost_micros=29，流式 TTFT 有值
+429  上游限流                   → upstream_rate_limited，账本 status=failed
+403  无模型权限                 → model_not_allowed，账本 status=rejected
+404  模型不存在                 → 账本 status=rejected
+400  流式请求上游失败           → 返回 JSON 错误而不是断掉的流
 ```
 
 ## 约定
