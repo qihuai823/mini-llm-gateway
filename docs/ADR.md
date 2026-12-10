@@ -96,6 +96,8 @@
 
 **验证**：`tests/integration/test_chat_api.py::test_failing_primary_falls_back_to_the_next_deployment`。
 
+**后续变化**：ADR-015 接入了本机 Ollama。本条"不接第二家真实厂商"现在应读作"不接第二家商业厂商"——故障注入依然只用 `mock`，Ollama 也不是用来演示失败的。
+
 ---
 
 ## ADR-008 不建 users 表，key 直接挂 team
@@ -184,3 +186,26 @@
 - `test_ledger_row_exists_before_the_response_returns`：拿到 200 时行已在库里。
 - `test_ledger_write_failure_returns_500`：模拟数据库故障 → 500，且账本零行。
 - `test_same_request_id_never_produces_two_bills`：重复写只产生一行。
+
+---
+
+## ADR-015 接入本机 Ollama，用本地模型验证"上游可替换"
+
+**背景**：网关的价值主张之一是"换上游不改代码"，但此前只有 `deepseek` 一个真实上游，这句话没有被真正检验过——`mock` 走的是进程内分支，连 HTTP 都不走，证明不了适配层是否抽象干净。
+
+**决策**：新增 `ollama` provider，指向本机 `http://localhost:11434/v1`（Ollama 自带的 OpenAI 兼容面）。不引入第二个商业厂商，不申请第二把云密钥。
+
+**取舍**：
+- 换来一个**真实走网络、可离线、零边际成本**的上游，适配层、传输层、SSE 解析、计费链路全部被真实流量穿过。
+- 牺牲了模型质量：本机 7B 以下的小模型撑不起 Agent 场景，它只用于验证机制，不作为生产上游。
+- 价格必须写成**配额单位而非金额**（见下），否则账本数字会被误读成真实成本。
+
+**为什么价格不能填 0**：`estimate_micros` 对零价部署返回 0，`quota.service.acquire` 见到 `amount <= 0` 直接跳过预算预留——零价等于悄悄关掉预算这道闸。所以 seed 里给 Ollama 填了一组象征价（input 100_000 / output 150_000 微元每百万 token，约为 `deepseek-flash` 的 1/20），让预算照常生效，并在文档里标明它不是钱。
+
+**并发上限为什么是 1**：Ollama 对同一模型的推理是串行的。网关若按默认 20 个槽位放行，请求会在 Ollama 内部排队，TTFB 拉长到撞穿超时，断路器反而会误判上游不健康。`max_concurrency=1` 让网关的限制与上游真实能力对齐。
+
+**验证**：
+- `tests/unit/test_ollama_adapter.py`：URL 拼接、空密钥不发 `Authorization`、usage 归一化。
+- `docs/OLLAMA_VERIFIED.md`：真连本机服务的 6 项行为实测。
+- 端到端：`chat-local` 别名走完鉴权 → 预算 → 上游 → 账本 → 结算，账本 `provider=ollama`。
+

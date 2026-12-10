@@ -1,6 +1,6 @@
 # 架构与关键决策
 
-> 配套文档：`SPEC_v0.2.md`（设计基线）、`SPEC_v0.3.md`（增量修订）、`BENCHMARK_LITELLM.md`（对标）、`DEEPSEEK_VERIFIED.md`（厂商实测）、`BENCH.md`（性能）。
+> 配套文档：`SPEC_v0.2.md`（设计基线）、`SPEC_v0.3.md`（增量修订）、`BENCHMARK_LITELLM.md`（对标）、`DEEPSEEK_VERIFIED.md`（云厂商实测）、`OLLAMA_VERIFIED.md`（本地模型实测）、`BENCH.md`（性能）。
 
 ---
 

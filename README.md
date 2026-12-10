@@ -44,7 +44,7 @@ curl localhost:8080/health
 ## 已实现
 
 - 10 张表的 ORM 模型（含账本、价格版本、预算窗口）
-- provider 适配层：`deepseek`（真实）+ `mock`（可注入 429/500/空响应/坏 JSON/慢响应）
+- provider 适配层：`deepseek`（真实云厂商）+ `ollama`（真实本机模型，走 OpenAI 兼容面）+ `mock`（可注入 429/500/空响应/坏 JSON/慢响应）
 - 虚拟 Key 鉴权：sha256 摘要 + 本地 TTL 缓存 + 吊销与过期分开报错 + `evict_and_broadcast`
 - 选路：优先级分组 + 组内加权随机
 - `POST /v1/chat/completions`（流式 + 非流式）
@@ -63,7 +63,7 @@ curl localhost:8080/health
 - 错误码体系：统一 OpenAI 兼容响应体，provider 覆盖映射，重试判定单一入口
 - SSRF 防护：协议、私网、环回、链路本地、URL 内嵌凭证
 - 请求上下文：request_id 贯穿、响应头回带、结构化日志、1MB 请求体上限
-- seed 脚本：1 组织 / 2 团队 / 3 个虚拟 Key / 4 个别名 / 6 个部署 / 价格 / 预算
+- seed 脚本：1 组织 / 2 团队 / 3 个虚拟 Key / 6 个别名 / 8 个部署 / 价格 / 预算
 - **对账**：`scripts/reconcile.py` 用价格表重算全部账本行并比对差异
 - **压测**：`scripts/bench/load.py` 闭循环负载，输出 RPS 与分位延迟
 
@@ -100,9 +100,9 @@ app/store/      ORM 与仓储
 ## 验证过的路径
 
 ```
-200  正常请求 / 流式请求        → 账本 cost_micros=29，流式 TTFT 有值
-200  真实 DeepSeek             → 账单 265 微元，与纸面计算一致
-429  预算耗尽                   → budget_exceeded；3 次调用花掉 87 微元后第 4 次被拒
+200  正常请求 / 流式请求        → 账本记一条，流式 TTFT 有值
+200  真实 DeepSeek             → 峰时请求 35 微元（USD），与纸面计算一致（见 docs/PRICING.md）
+429  预算耗尽                   → budget_exceeded；花光预算后下一次被拒
 429  上游限流                   → upstream_rate_limited，账本 status=failed
 403  无模型权限                 → model_not_allowed，账本 status=rejected
 404  模型不存在 / 跨租户别名    → 账本 status=rejected
@@ -111,16 +111,20 @@ app/store/      ORM 与仓储
 503  断路器打开后                → no_healthy_deployment，不再打上游
 ```
 
-预算对账：删掉 Redis 里的 spent 键后，从账本重建得到 87 微元，与 `spend_logs` 汇总完全一致。
+预算对账：删掉 Redis 里的 spent 键后，从账本重建得到同一金额，与 `spend_logs` 汇总完全一致。
 
 故障切换：主部署 500、备部署正常的别名，请求返回 200，账本记录的是备部署的 `upstream_model`，`attempts=2`。
 
 ## 已知限制
 
 - **客户端断开不省钱**：实测取消后上游仍在计费（余额 5.06 → 5.02）。取消只释放连接，真正的成本控制靠预算与 `max_tokens`。
-- **价格表是占位符**：`scripts/seed.py` 里的单价是假的，任何成本数字在替换成厂商真实价目之前都不能采信。
+- **峰谷定价有已知偏差**：价格按官方页面填成了真实值，但**无法识别中国法定节假日**，节假日厂商全天非高峰而我们仍按工作日规则算峰时，因此只会多收不会少收。见 `docs/PRICING.md`。
 - **429 的 `Retry-After` 未验证**：没有主动压测上游，重试策略按保守假设实现。
 - **网关自带 request id**：不采用客户端传入的 `x-request-id`，避免调用方影响账本主键。
+- **本地模型只验证机制，不验证质量**：`chat-local` 指向本机 Ollama，用来证明"换上游不改代码"。7B 以下的小模型撑不起 Agent 场景，不要拿它当生产能力。
+- **Ollama 的 usage 只有两个字段**：没有缓存命中与推理 token，所以 `cached_tokens` / `reasoning_tokens` 恒为 0，不是"没命中缓存"，是"厂商没报"。
+- **Ollama 的价格是配额单位，不是钱**：本地推理边际成本为 0，但价格填 0 会让预算预扣被整段跳过（`estimate_micros` 返回 0）。因此 seed 填了一组象征价，只用于让预算闸继续生效。
+- **本机串行推理**：Ollama 对同一模型串行处理，所以本地部署的 `max_concurrency` 固定为 1，否则请求会在 Ollama 内部排队并把 TTFB 拖穿超时。
 
 ## 约定
 

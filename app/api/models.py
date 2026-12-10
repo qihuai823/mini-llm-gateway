@@ -21,8 +21,5 @@ async def list_models(request: Request) -> dict[str, object]:
 
     return {
         "object": "list",
-        "data": [
-            {"id": alias, "object": "model", "created": 0, "owned_by": "mini-llm-gateway"}
-            for alias in aliases
-        ],
+        "data": [{"id": alias, "object": "model", "created": 0, "owned_by": "mini-llm-gateway"} for alias in aliases],
     }

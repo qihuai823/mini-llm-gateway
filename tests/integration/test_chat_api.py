@@ -249,9 +249,7 @@ async def test_chunked_body_over_limit_is_rejected(client: httpx.AsyncClient, te
     assert response.json()["error"]["code"] == "payload_too_large"
 
 
-async def test_models_endpoint_lists_only_granted_aliases(
-    client: httpx.AsyncClient, tenant: dict[str, object]
-) -> None:
+async def test_models_endpoint_lists_only_granted_aliases(client: httpx.AsyncClient, tenant: dict[str, object]) -> None:
     alias_names = tenant["aliases"]  # type: ignore[assignment]  # fixture always provides a mapping
     response = await client.get("/v1/models", headers={"Authorization": f"Bearer {tenant['token']}"})
 
