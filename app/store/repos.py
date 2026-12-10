@@ -146,6 +146,9 @@ async def resolve_price(session: AsyncSession, provider: str, upstream_model: st
         cached_micros_per_1m=row.cached_micros_per_1m,
         output_micros_per_1m=row.output_micros_per_1m,
         reasoning_micros_per_1m=row.reasoning_micros_per_1m,
+        peak_multiplier_bp=row.peak_multiplier_bp,
+        peak_windows=tuple((int(start), int(end)) for start, end in (row.peak_windows or [])),
+        peak_weekdays_only=row.peak_weekdays_only,
     )
 
 

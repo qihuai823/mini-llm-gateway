@@ -8,13 +8,13 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.providers.base import ChatRequest
+from app.providers.base import ChatRequest, Usage
 from app.quota.keys import Budget, reserved_key, spent_key, tickets_key, window_start
 from app.quota.lua import RESERVE_SCRIPT, SETTLE_SCRIPT
 from app.store.repos import load_budget_rows
 from app.store.spend import sum_cost_since
 from app.usage.estimate import estimate_messages_tokens
-from app.usage.pricing import Price
+from app.usage.pricing import Price, compute_cost_micros
 
 SCOPE_PRIORITY = {"key": 0, "team": 1, "org": 2}
 
@@ -35,13 +35,20 @@ class BudgetDecision:
     degraded: bool
 
 
-def estimate_micros(price: Price | None, chat_request: ChatRequest, settings: Settings) -> int:
+def estimate_micros(
+    price: Price | None, chat_request: ChatRequest, settings: Settings, at: datetime | None = None
+) -> int:
+    """Upper bound for the reservation.
+
+    Goes through the same pricing function as the final charge, so a peak-window multiplier is
+    applied here too. Computing it by hand once let a peak request reserve half of what it spent.
+    """
     if price is None:
         return 0
     est_input = estimate_messages_tokens(list(chat_request.messages))
     est_output = chat_request.max_tokens or settings.default_max_tokens
-    gross = est_input * price.input_micros_per_1m + est_output * price.output_micros_per_1m
-    return min(gross // 1_000_000, settings.max_reserve_micros)
+    worst_case = Usage(input_tokens=est_input, cached_tokens=0, output_tokens=est_output, reasoning_tokens=0)
+    return min(compute_cost_micros(worst_case, price, at or utc_now()), settings.max_reserve_micros)
 
 
 async def load_budget(session: AsyncSession, org_id: int, team_id: int, api_key_id: int) -> Budget | None:

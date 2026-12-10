@@ -5,6 +5,7 @@ from datetime import datetime
 
 from redis.asyncio import Redis
 
+from app import metrics
 from app.config import Settings
 from app.errors import ErrorCode, GatewayError
 from app.observability import log_event
@@ -49,6 +50,7 @@ async def run_with_fallback[T](
         except GatewayError as exc:
             if exc.code not in FALLBACK_CODES:
                 raise
+            metrics.upstream_failures.labels(provider=row.provider).inc()
             cooldown = await _failure(redis, settings, row.deployment_id, now)
             log_event(
                 "deployment_failed",

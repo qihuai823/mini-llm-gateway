@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import random
 import time
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
@@ -78,6 +79,7 @@ async def authenticate(request: Request, settings: Settings, session: AsyncSessi
 async def chat_completions(request: Request) -> Response:
     settings = get_settings()
     started = time.perf_counter()
+    started_at = datetime.now(UTC)
     request_id: UUID = getattr(request.state, "request_id", None) or uuid4()
     sessionmaker = get_sessionmaker(settings)
 
@@ -97,6 +99,7 @@ async def chat_completions(request: Request) -> Response:
                 http_status=exc.http_status,
                 error_code=exc.code,
                 started=started,
+                at=started_at,
             )
             raise
 
@@ -111,6 +114,7 @@ async def chat_completions(request: Request) -> Response:
                 http_status=exc.http_status,
                 error_code=exc.code,
                 started=started,
+                at=started_at,
             )
             raise
 
@@ -126,6 +130,7 @@ async def chat_completions(request: Request) -> Response:
             http_status=error.http_status,
             error_code=error.code,
             started=started,
+            at=started_at,
         )
         raise error
 
@@ -143,6 +148,7 @@ async def chat_completions(request: Request) -> Response:
                 started,
                 reservation,
                 priced_row,
+                started_at,
             )
         return await complete_response(
             request,
@@ -156,6 +162,7 @@ async def chat_completions(request: Request) -> Response:
             started,
             reservation,
             priced_row,
+            started_at,
         )
     except GatewayError as exc:
         await settle_quota(settings, reservation, 0)
@@ -169,6 +176,7 @@ async def chat_completions(request: Request) -> Response:
             http_status=exc.http_status,
             error_code=exc.code,
             started=started,
+            at=started_at,
         )
         raise
 
@@ -185,6 +193,7 @@ async def complete_response(
     started: float,
     reservation: Reservation | None,
     priced_row: repos.DeploymentRow,
+    started_at: datetime,
 ) -> Response:
     async def attempt(row: repos.DeploymentRow) -> tuple[UpstreamResponse, int]:
         return await call_upstream(request, settings, row, chat_request, max_attempts=1)
@@ -216,6 +225,7 @@ async def complete_response(
             usage=usage,
             price=price,
             started=started,
+            at=started_at,
         )
     except LedgerWriteFailed as exc:
         # The upstream call already happened and is already paid for. Reporting success here would

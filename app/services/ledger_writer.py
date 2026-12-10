@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from uuid import UUID
 
+from app import metrics
 from app.auth.virtual_key import Principal
 from app.config import get_settings
 from app.errors import ErrorCode
@@ -31,8 +33,9 @@ def build_entry(
     incomplete: bool = False,
     ttft_ms: int | None = None,
     started: float | None = None,
+    at: datetime | None = None,
 ) -> tuple[LedgerEntry, int]:
-    cost = compute_cost_micros(usage, price) if usage is not None and price is not None else 0
+    cost = compute_cost_micros(usage, price, at) if usage is not None and price is not None else 0
     if usage is not None and price is None:
         log_event("pricing_missing", alias=alias, provider=row.provider if row else None)
 
@@ -76,6 +79,7 @@ async def record(request_id: UUID, principal: Principal, **fields: object) -> in
     try:
         await write_spend_log(get_sessionmaker(settings), entry.to_row())
     except Exception as exc:
+        metrics.ledger_write_failures.inc()
         log_event("ledger.write_failed", request_id=str(entry.request_id), error=str(exc)[:200])
         raise LedgerWriteFailed(str(exc)) from exc
     return cost

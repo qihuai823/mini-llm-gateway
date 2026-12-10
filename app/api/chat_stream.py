@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
 
+from app import metrics
 from app.auth.virtual_key import Principal
 from app.config import Settings, get_settings
 from app.errors import ErrorCode, GatewayError, map_upstream, scrub_upstream_message
@@ -36,6 +38,7 @@ async def stream_response(
     started: float,
     reservation: Reservation | None = None,
     priced_row: repos.DeploymentRow | None = None,
+    started_at: datetime | None = None,
 ) -> Response:
     transport = Transport(request.app.state.http)
 
@@ -80,7 +83,18 @@ async def stream_response(
                 yield chunk
         finally:
             await _finish(
-                upstream, adapter, state, chat_request, request_id, principal, body, row, price, started, reservation
+                upstream,
+                adapter,
+                state,
+                chat_request,
+                request_id,
+                principal,
+                body,
+                row,
+                price,
+                started,
+                reservation,
+                started_at,
             )
 
     return StreamingResponse(
@@ -102,11 +116,15 @@ async def _finish(
     price: Price | None,
     started: float,
     reservation: Reservation | None,
+    started_at: datetime | None = None,
 ) -> None:
     try:
         await upstream.close()
     except Exception as exc:  # noqa: BLE001  # closing a dead stream must never fail the ledger write
         log_event("stream.close_failed", error=str(exc)[:200])
+
+    if state.aborted:
+        metrics.stream_cancellations.inc()
 
     usage = (
         adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
@@ -125,6 +143,7 @@ async def _finish(
         incomplete=state.aborted or not state.finished,
         ttft_ms=state.ttft_ms,
         started=started,
+        at=started_at,
     )
     await settle_quota(get_settings(), reservation, cost_micros)
     log_event(

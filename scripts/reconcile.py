@@ -45,7 +45,8 @@ async def main() -> int:
             reasoning_tokens=row.reasoning_tokens,
             source="upstream",
         )
-        recomputed = compute_cost_micros(usage, price)
+        # Peak pricing depends on when the request ran, so the row's own timestamp is the input.
+        recomputed = compute_cost_micros(usage, price, row.created_at)
         stored_total += row.cost_micros
         recomputed_total += recomputed
         if recomputed != row.cost_micros:
@@ -70,6 +71,9 @@ def _price_of(row: PriceVersion) -> Price:
         cached_micros_per_1m=row.cached_micros_per_1m,
         output_micros_per_1m=row.output_micros_per_1m,
         reasoning_micros_per_1m=row.reasoning_micros_per_1m,
+        peak_multiplier_bp=row.peak_multiplier_bp,
+        peak_windows=tuple((int(start), int(end)) for start, end in (row.peak_windows or [])),
+        peak_weekdays_only=row.peak_weekdays_only,
     )
 
 

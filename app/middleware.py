@@ -7,6 +7,7 @@ from typing import Any
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app import metrics
 from app.config import get_settings
 from app.errors import ErrorCode, GatewayError
 from app.observability import log_event, request_id_var
@@ -75,12 +76,16 @@ class RequestContextMiddleware:
                 await _send_error(send, error, request_id.hex)
                 log_event("request.rejected", code=error.code.value)
         finally:
+            duration_s = time.perf_counter() - started
+            route = metrics.route_of(str(scope.get("path", "")))
+            metrics.request_total.labels(route=route, status=str(status_holder["status"])).inc()
+            metrics.request_duration.labels(route=route).observe(duration_s)
             log_event(
                 "request.completed",
                 method=scope.get("method"),
                 path=scope.get("path"),
                 status=status_holder["status"],
-                duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                duration_ms=round(duration_s * 1000, 2),
             )
             request_id_var.reset(token)
 
