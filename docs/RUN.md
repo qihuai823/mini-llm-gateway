@@ -89,9 +89,27 @@ docker compose up -d --build
 docker compose logs -f gateway
 ```
 
-`docker-compose.yml` 里的 `gateway` 服务会构建镜像并连 `postgres` / `redis`。**这条路径在本机没有验证过**（沙箱不让我连 Docker 守护进程），只验证了 `docker compose config` 语法与变量插值正确。
+**这条路径已验证**：镜像能构建，容器启动时自动建表（`CMD` 里先跑 `scripts/init_db.py`），`/ready` 返回 `database=true redis=true`。
 
-如果构建失败，用 A 路径，或者先 `docker compose up -d postgres redis` 再按 A 的第 2 步开始。
+容器起来后灌数据（在上面那个 compose 环境里执行一次）：
+
+```powershell
+docker compose exec -T gateway python scripts/seed.py --force
+python scripts/smoke.py --key <上面打印的 platform-prod key>
+```
+
+期望和 A 路径一样，五项全 PASS。
+
+两个已知环境问题：
+
+- **镜像源不可达时构建会失败**。本机 Docker 配置的镜像站返回错误，需要先从可用镜像站拉基础镜像再打标签：
+
+  ```powershell
+  docker pull docker.m.daocloud.io/library/python:3.12-slim
+  docker tag docker.m.daocloud.io/library/python:3.12-slim python:3.12-slim
+  ```
+
+- 只停网关、保留数据库：`docker compose stop gateway`（用 `down` 会把 postgres/redis 也停掉，影响 A 路径）。
 
 ---
 

@@ -63,7 +63,7 @@ curl localhost:8080/health
 - 错误码体系：统一 OpenAI 兼容响应体，provider 覆盖映射，重试判定单一入口
 - SSRF 防护：协议、私网、环回、链路本地、URL 内嵌凭证
 - 请求上下文：request_id 贯穿、响应头回带、结构化日志、1MB 请求体上限
-- seed 脚本：1 组织 / 2 团队 / 3 个虚拟 Key / 6 个别名 / 8 个部署 / 价格 / 预算
+- seed 脚本：2 组织 / 3 团队 / 4 个虚拟 Key / 6 个别名 / 8 个部署 / 价格 / 预算
 - **对账**：`scripts/reconcile.py` 用价格表重算全部账本行并比对差异
 - **压测**：`scripts/bench/load.py` 闭循环负载，输出 RPS 与分位延迟
 

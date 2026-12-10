@@ -55,8 +55,10 @@ class OllamaAdapter:
         )
 
     def normalize_usage(self, raw: Mapping[str, Any]) -> Usage:
-        # Verified against a live server in docs/OLLAMA_VERIFIED.md: the usage object carries
-        # prompt_tokens and completion_tokens, and nothing about cache hits or reasoning.
+        # Ollama's OpenAI surface reports prompt_tokens and completion_tokens; it has no cache-hit
+        # or reasoning counters, so those two subsets stay at zero rather than being invented.
+        # `scripts/probe_ollama.py` re-checks this against a live server; record the result in
+        # docs/OLLAMA_VERIFIED.md.
         input_tokens = _as_int(raw.get("prompt_tokens"))
         output_tokens = _as_int(raw.get("completion_tokens"))
 
