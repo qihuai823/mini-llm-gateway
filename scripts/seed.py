@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import delete, select
 
@@ -23,20 +25,27 @@ from app.store.models import (
     Team,
 )
 
+"""USD per 1M tokens, taken from
+https://api-docs.deepseek.com/quick_start/pricing on 2026-12-10.
+
+The vendor halves its rates off-peak, so the columns hold the OFF-PEAK numbers and the peak window
+doubles them. Peak hours are 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday.
+"""
+
+PEAK_WINDOWS = [[60, 240], [360, 600]]
+
 DEEPSEEK_PRICES = {
-    # Placeholder rates. The live /models endpoint reports deepseek-flash and deepseek-v4-pro;
-    # prices must be filled from the vendor pricing page before any cost number is trusted.
     "deepseek-flash": {
-        "input_micros_per_1m": 2_000_000,
-        "cached_micros_per_1m": 500_000,
-        "output_micros_per_1m": 3_000_000,
-        "reasoning_micros_per_1m": 3_000_000,
+        "input_micros_per_1m": 150_000,  # $0.15
+        "cached_micros_per_1m": 3_000,  # $0.003
+        "output_micros_per_1m": 600_000,  # $0.60
+        "reasoning_micros_per_1m": None,  # thinking tokens are billed as output
     },
     "deepseek-v4-pro": {
-        "input_micros_per_1m": 4_000_000,
-        "cached_micros_per_1m": 1_000_000,
-        "output_micros_per_1m": 16_000_000,
-        "reasoning_micros_per_1m": 16_000_000,
+        "input_micros_per_1m": 660_000,  # $0.66
+        "cached_micros_per_1m": 22_000,  # $0.022
+        "output_micros_per_1m": 1_980_000,  # $1.98
+        "reasoning_micros_per_1m": None,
     },
 }
 
@@ -46,7 +55,7 @@ def next_utc_midnight(now: datetime | None = None) -> datetime:
     return (current + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-async def main(force: bool = False) -> None:
+async def main(force: bool = False) -> list[tuple[str, str]]:
     settings = get_settings()
     provider_env = {**read_dotenv(), **os.environ}
     sessionmaker = db.get_sessionmaker(settings)
@@ -55,7 +64,7 @@ async def main(force: bool = False) -> None:
         existing = (await session.execute(select(Organization.id))).first()
         if existing is not None and not force:
             print("database already seeded, pass --force to reset")
-            return
+            return []
         if force:
             print("--force wipes spend_logs too")
             tables = (
@@ -234,11 +243,14 @@ async def main(force: bool = False) -> None:
                     provider="deepseek",
                     upstream_model=model_name,
                     version=1,
-                    currency="CNY",
+                    currency="USD",
                     input_micros_per_1m=price["input_micros_per_1m"],
                     cached_micros_per_1m=price["cached_micros_per_1m"],
                     output_micros_per_1m=price["output_micros_per_1m"],
                     reasoning_micros_per_1m=price["reasoning_micros_per_1m"],
+                    peak_multiplier_bp=20_000,
+                    peak_windows=PEAK_WINDOWS,
+                    peak_weekdays_only=True,
                     effective_from=datetime.now(UTC),
                 )
             )
@@ -252,6 +264,23 @@ async def main(force: bool = False) -> None:
                 input_micros_per_1m=2_000_000,
                 cached_micros_per_1m=500_000,
                 output_micros_per_1m=3_000_000,
+                reasoning_micros_per_1m=None,
+                effective_from=datetime.now(UTC),
+            )
+        )
+
+        session.add(
+            PriceVersion(
+                provider="ollama",
+                upstream_model=ollama_model,
+                version=1,
+                currency="CNY",
+                # A quota unit, not money: local inference has no marginal cost. It must not be
+                # zero, though, because estimate_micros returns 0 for a zero-priced deployment
+                # and acquisition then skips budget reservation altogether.
+                input_micros_per_1m=100_000,
+                cached_micros_per_1m=25_000,
+                output_micros_per_1m=150_000,
                 reasoning_micros_per_1m=None,
                 effective_from=datetime.now(UTC),
             )
@@ -288,12 +317,16 @@ async def main(force: bool = False) -> None:
         await session.commit()
 
     print("seed complete")
-    print("prices are placeholders, verify against vendor docs before trusting any number")
+    print("prices are USD from docs/PRICING.md; re-check the vendor page before trusting them")
     for name, token in issued:
         print(f"  {name}: {token}")
+    return issued
 
 
 if __name__ == "__main__":
     import sys
 
-    asyncio.run(main(force="--force" in sys.argv))
+    issued_keys = asyncio.run(main(force="--force" in sys.argv))
+    keys_file = Path(__file__).resolve().parent.parent / ".dev-keys.json"
+    keys_file.write_text(json.dumps(dict(issued_keys), indent=2), encoding="utf-8")
+    print(f"keys also written to {keys_file.name} for scripts/smoke.py (gitignored)")

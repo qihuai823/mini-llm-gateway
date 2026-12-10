@@ -249,6 +249,21 @@ async def test_chunked_body_over_limit_is_rejected(client: httpx.AsyncClient, te
     assert response.json()["error"]["code"] == "payload_too_large"
 
 
+async def test_models_endpoint_lists_only_granted_aliases(
+    client: httpx.AsyncClient, tenant: dict[str, object]
+) -> None:
+    alias_names = tenant["aliases"]  # type: ignore[assignment]  # fixture always provides a mapping
+    response = await client.get("/v1/models", headers={"Authorization": f"Bearer {tenant['token']}"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["object"] == "list"
+
+    ids = [item["id"] for item in body["data"]]
+    assert alias_names["itest-ok"] in ids
+    assert alias_names["itest-denied"] not in ids
+
+
 async def test_unhandled_exception_is_openai_shaped(
     client: httpx.AsyncClient, tenant: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:

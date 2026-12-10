@@ -171,3 +171,14 @@ async def list_deployments_summary(session: AsyncSession) -> list[tuple[int, str
         Deployment.status,
     ).order_by(Deployment.id)
     return [(row[0], row[1], row[2], row[3], row[4]) for row in (await session.execute(statement)).all()]
+
+
+async def list_visible_aliases(session: AsyncSession, *, team_id: int, org_id: int) -> list[str]:
+    """Aliases this team may call: granted to the team and owned by its organisation."""
+    statement = (
+        select(ModelAlias.alias)
+        .join(ModelAccess, ModelAccess.alias_id == ModelAlias.id)
+        .where(ModelAccess.team_id == team_id, ModelAlias.org_id == org_id)
+        .order_by(ModelAlias.alias)
+    )
+    return [row[0] for row in (await session.execute(statement)).all()]

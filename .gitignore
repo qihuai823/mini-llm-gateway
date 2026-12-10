@@ -9,3 +9,4 @@ vendor/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.dev-keys.json
