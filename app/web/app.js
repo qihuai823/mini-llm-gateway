@@ -167,7 +167,7 @@ async function send() {
       const speed = seconds > 0 ? Math.round(info.output_tokens / seconds) : 0;
       renderStatus(
         [
-          group("◷", `1 轮 · ${seconds.toFixed(2)}s · ${speed} tok/s`),
+          group("◷", `${seconds.toFixed(2)}s · ${speed} tok/s`),
           group("💰", money(info.cost_micros, info.currency)),
           group("🗄", `缓存命中 ${percent(info.cached_tokens, info.input_tokens)}`),
         ].join(""),
@@ -187,7 +187,7 @@ async function send() {
       const speed = seconds > 0 && usage ? Math.round(usage.completion_tokens / seconds) : 0;
       renderStatus(
         [
-          group("◷", `1 轮 · ${seconds.toFixed(2)}s · ${speed} tok/s`),
+          group("◷", `${seconds.toFixed(2)}s · ${speed} tok/s`),
           group("token", `${usage ? usage.prompt_tokens : 0} in / ${usage ? usage.completion_tokens : 0} out`),
         ].join(""),
       );
