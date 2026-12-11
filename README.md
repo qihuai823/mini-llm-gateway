@@ -1,8 +1,14 @@
 # Mini LLM Gateway
 
+[![ci](https://github.com/qihuai823/mini-llm-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/qihuai823/mini-llm-gateway/actions/workflows/ci.yml)
+[![python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org/)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 一个面向 Agent 应用的 LLM 网关内核：统一 OpenAI 兼容接口，多租户虚拟 Key，成本账本，预算预扣，上游故障切换。
 
 目标不是复刻 LiteLLM 的功能广度，而是把四个机制做深、做到可验证：**计费正确性、预算原子性、断路器容错、流式正确性**。
+
+上游：DeepSeek、Qwen（阿里云百炼）两家真实云厂商 + 本机 Ollama + 可注入故障的 mock。
 
 设计文档：
 
