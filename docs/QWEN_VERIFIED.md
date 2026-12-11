@@ -65,7 +65,7 @@ ledger: ('chat-fast', 'deepseek', 'deepseek-flash', 1, 'success', 15, 'USD')
 
 == DeepSeek 两个部署均不可达 ==
 HTTP 200
-ledger: ('chat-fast', 'qwen', 'qwen3.8-flash', 3, 'success', 123, 'CNY')
+ledger: ('chat-fast', 'qwen', 'qwen3.8-flash', 3, 'success', 155, 'CNY')
 ```
 
 **`attempts=3`** 表示前两个 DeepSeek 部署各失败一次，第三次落到 Qwen 并成功。账本如实记录了 `provider=qwen` 和币种 `CNY`。

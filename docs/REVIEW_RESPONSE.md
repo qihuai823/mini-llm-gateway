@@ -180,9 +180,9 @@ assert redis_reserved == 0  # 预扣全部释放
 
 | 项 | 理由 |
 | --- | --- |
-| 第二家真实厂商 | 3 天内接不出可靠证据；mock 的边界已写清 |
+| ~~第二家真实厂商~~ | **已做**：接入阿里云百炼（Qwen），并把 `chat-fast` 配成 DeepSeek 主、Qwen 备。`scripts/demo_failover.py` 把 DeepSeek 部署指向不可达地址，实测自动切到 Qwen（账本 `provider=qwen, attempts=3`），见 `docs/QWEN_VERIFIED.md` |
 | 完整请求幂等 API | 与"账单幂等"是不同问题，后者已做 |
-| 多 worker 压测 | 当前单机数字如实展示，重构风险大于收益 |
+| 多 worker 压测 | **已补**：2 worker 114.9 RPS、4 worker 127.9 RPS 且 0 错误，见 `BENCH.md` 2.4 |
 | 断连计费作为主成果 | 自动化测试无法复现，且厂商取消后仍计费 |
 
 ---

@@ -102,7 +102,7 @@ app/store/      ORM 与仓储
 ```
 200  正常请求 / 流式请求        → 账本记一条，流式 TTFT 有值
 200  真实 DeepSeek             → 峰时请求 35 微元（USD），与纸面计算一致（见 docs/PRICING.md）
-200  真实 Qwen（百炼）          → 123 微元（CNY），usage 的嵌套字段被正确解析（见 docs/QWEN_VERIFIED.md）
+200  真实 Qwen（百炼）          → 按 CNY 计价，单次约 100–160 微元（随推理 token 数浮动），usage 的嵌套字段被正确解析（见 docs/QWEN_VERIFIED.md）
 200  DeepSeek 不可达时自动切 Qwen → 账本记 provider=qwen, attempts=3（scripts/demo_failover.py）
 429  预算耗尽                   → budget_exceeded；花光预算后下一次被拒
 429  上游限流                   → upstream_rate_limited，账本 status=failed
