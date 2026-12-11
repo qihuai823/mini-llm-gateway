@@ -36,9 +36,10 @@ services:
     environment:
       MINI_GW_DATABASE_URL: postgresql+asyncpg://mini:mini@postgres:5432/mini_gw
       MINI_GW_REDIS_URL: redis://redis:6379/0
-      MINI_GW_MASTER_KEY: dev-master-key-change-me
+      MINI_GW_MASTER_KEY: ${MINI_GW_MASTER_KEY:?set MINI_GW_MASTER_KEY to a random value}
     ports:
-      - "8080:8080"
+      # Loopback only: the workbench and admin API are not meant for the network by default.
+      - "127.0.0.1:8080:8080"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
 volumes:

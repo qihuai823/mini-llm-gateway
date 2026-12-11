@@ -136,3 +136,24 @@ python scripts/smoke.py --key <上面打印的 platform-prod key>
 | 压测 | `python scripts/bench/load.py --endpoint chat --key <key> --concurrency 16` |
 | 全量测试 | `python -m pytest -q` |
 | 厂商行为复核 | `python scripts/probe_deepseek.py`（需要 `.env` 里的 key） |
+
+## 安全默认值（必读）
+
+应用**拒绝**用出厂默认的 master key 启动。第一次运行必须先设置：
+
+```powershell
+# 生成一个随机 key 写进 .env
+python -c "import secrets; print('MINI_GW_MASTER_KEY=' + secrets.token_urlsafe(32))" | Out-File -Append .env
+```
+
+只想临时跑一下（本机、用完就扔），可以显式放开：
+
+```powershell
+$env:MINI_GW_ALLOW_INSECURE_DEFAULTS = "1"
+```
+
+工作台默认无密码（只在本机回环绑定）。要对外提供时设置：
+
+```powershell
+$env:MINI_GW_UI_PASSWORD = "至少8位"
+```

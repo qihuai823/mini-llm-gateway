@@ -212,6 +212,11 @@ async def complete_response(
         error = GatewayError(ErrorCode.upstream_error, "upstream returned invalid JSON", attempts=attempts)
         raise error from exc
 
+    # Echo the alias the caller asked for, not the vendor's model name (gap: clients key
+    # accounting and routing on this field, and the alias is the gateway's abstraction).
+    if isinstance(payload, dict) and "model" in payload:
+        payload["model"] = body.model
+
     fallback = estimated_usage(chat_request, extracted_text(payload))
     usage = usage_of(adapter, payload, fallback)
 

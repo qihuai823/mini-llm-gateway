@@ -4,14 +4,20 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Shipped so a fresh clone can boot. It must never be accepted in a deployment, so the app refuses
+# to start with it unless the operator explicitly opts in.
+DEFAULT_MASTER_KEY = "dev-master-key-change-me"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MINI_GW_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://mini:mini@localhost:5432/mini_gw"
     redis_url: str = "redis://localhost:6379/0"
-    master_key: str = "dev-master-key-change-me"
+    master_key: str = DEFAULT_MASTER_KEY
     encryption_key: str = ""
+    allow_insecure_defaults: bool = False
+    ui_password: str = ""
 
     log_level: str = "INFO"
     request_max_bytes: int = 1_048_576

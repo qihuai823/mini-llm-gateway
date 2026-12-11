@@ -94,8 +94,12 @@ def stream_frames(delay_ms: int = 0, *, include_usage: bool = True) -> list[str]
         )
         for word in STREAM_WORDS
     ]
-    frames.append(_frame({"id": "chatcmpl-mock", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}))
+    frames.append(
+        _frame(
+            {"id": "chatcmpl-mock", "model": "mock", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+        )
+    )
     if include_usage:
-        frames.append(_frame({"id": "chatcmpl-mock", "choices": [], "usage": DEFAULT_BODY["usage"]}))
+        frames.append(_frame({"id": "chatcmpl-mock", "model": "mock", "choices": [], "usage": DEFAULT_BODY["usage"]}))
     frames.append("data: [DONE]\n\n")
     return frames

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 
-from app.config import get_settings
-from app.store import db
-from app.store.models import Base
+# The app refuses to start with the shipped master key; the test suite is a throwaway instance, so
+# it opts in explicitly instead of shipping a "real" key in the repo.
+os.environ.setdefault("MINI_GW_ALLOW_INSECURE_DEFAULTS", "1")
+
+from app.config import get_settings  # noqa: E402
+from app.store import db  # noqa: E402
+from app.store.models import Base  # noqa: E402
 
 
 def pytest_sessionstart(session) -> None:

@@ -113,7 +113,7 @@ async def stream_response(
 
     async def generate() -> AsyncIterator[bytes]:
         try:
-            async for chunk in relay(upstream.chunks, request, started, state, total_s):
+            async for chunk in relay(upstream.chunks, request, started, state, total_s, alias=body.model):
                 yield chunk
         except asyncio.CancelledError:
             # Cancellation is how a client disconnect usually surfaces here.

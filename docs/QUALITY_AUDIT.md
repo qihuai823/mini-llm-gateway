@@ -372,9 +372,9 @@ def allow_loopback_upstream(self) -> bool: ...  # encryption_key 为空时为 Tr
 
 | ID | 问题 | 证据 |
 | --- | --- | --- |
-| **P0-1** | 响应 `model` 回显上游模型名而非别名 | 实测 `chat-fast → deepseek-flash` |
+| **P0-1** | 响应 `model` 回显上游模型名而非别名 | ✅ **已修**（实测 `chat-fast → chat-fast`，流式逐帧同样生效） |
 | **P0-2** | 预扣不是花费上界，预算可被放大击穿 | 实测单请求超支 23–38x（推理 token 不受 `max_tokens` 约束）；`SETTLE` 无 limit 校验；并发推算 23.6x 上限 |
-| **P0-3** | 默认配置下管理面/工作台暴露 | 默认 master key 200；`/ui` 200；compose 绑 0.0.0.0 |
+| **P0-3** | 默认配置下管理面/工作台暴露 | ✅ **已修**（默认 key 拒绝启动、旧 key 401、compose 绑回环、UI 可选密码门） |
 
 ### P1 — 应修，影响兼容性或账本可信度
 
@@ -517,3 +517,27 @@ curl.exe -s http://127.0.0.1:8080/v1/embeddings -H "Authorization: Bearer <key>"
 ### 评审未提及、但本次补查发现的
 
 `estimate_reserve_micros`（`pricing.py:94`）是一个**未被任何代码调用**的重复实现——真正生效的是 `budget.py:38 estimate_micros`。两处逻辑相似但不等价（一个含 peak 乘数，一个也含，但 `pricing.py` 版本没有 `max_reserve_micros` 封顶）。**死代码 + 双实现**属于可维护性风险，记为 P2-16。
+
+---
+
+## 12. 修复记录
+
+### P0-1 已修（响应 model 回显别名）
+
+- 非流式：`app/api/chat.py` 在解析上游 payload 后把 `model` 改写为请求的别名。
+- 流式：`app/stream/relay.py` 新增 `alias` 参数，逐帧重写 `model` 后重新封装 SSE；`[DONE]` 与非 JSON 载荷原样保留。
+- mock 适配器的流帧补上了 `model` 字段（真实厂商都会带），否则这条路径测不到。
+- 回归测试：`tests/integration/test_model_echo.py`（非流式 + 流式各一条）。
+- 实测：`requested=chat-fast → response.model=chat-fast`，流式全部帧 `model=chat-fast`，仍以 `[DONE]` 结束。
+
+### P0-3 已修（默认配置不安全）
+
+| 措施 | 实现 | 验证 |
+| --- | --- | --- |
+| 拒绝默认 master key 启动 | `app/main.py::refuse_default_secrets`（需 `MINI_GW_ALLOW_INSECURE_DEFAULTS=1` 才放行） | 抛 `RuntimeError: refusing to start with the default master key` |
+| 旧的默认 key 失效 | 本机 `.env` 轮换为随机 40 位 | `Bearer dev-master-key-change-me` → **401** |
+| compose 不再对外暴露 | `127.0.0.1:8080:8080` + `${MINI_GW_MASTER_KEY:?...}` | 未设变量时 compose 直接报错 |
+| 工作台可选密码门 | `app/web_gate.py`（HMAC 签名 cookie，8h 有效期） | 设密码后 `/ui/` → 303 → `/ui/login`；密码错误 401；正确后 200 |
+| 回归测试 | `tests/integration/test_hardening.py`（8 条） | 全过 |
+
+**仍有残余风险（不在本次修复范围）**：`/v1/*` 业务接口本身不校验来源 IP；若把端口绑到公网，仍需要一个反向代理或 WAF 在前面。

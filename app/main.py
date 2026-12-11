@@ -9,11 +9,11 @@ from uuid import UUID
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app import redis_client as redis
+from app import web_gate
 from app.api import admin, chat, health, models, requests, usage
-from app.config import Settings, get_settings
+from app.config import DEFAULT_MASTER_KEY, Settings, get_settings
 from app.errors import ErrorCode, GatewayError
 from app.middleware import RequestContextMiddleware
 from app.observability import configure_logging, log_event, request_id_var
@@ -38,6 +38,7 @@ def build_http_client(settings: Settings) -> httpx.AsyncClient:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level)
+    refuse_default_secrets(settings)
     app.state.http = build_http_client(settings)
     sweeper = asyncio.create_task(_sweep_reservations(settings))
     auditor = asyncio.create_task(_audit_providers(settings))
@@ -49,6 +50,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await app.state.http.aclose()
         await redis.close()
         await db.dispose()
+
+
+def refuse_default_secrets(settings: Settings) -> None:
+    """A shipped default must not become a deployed one.
+
+    The default master key is public knowledge; anyone who finds an exposed instance could read
+    deployment topology. Fail at startup instead of failing quietly in production.
+    """
+    if settings.master_key == DEFAULT_MASTER_KEY and not settings.allow_insecure_defaults:
+        raise RuntimeError(
+            "refusing to start with the default master key: set MINI_GW_MASTER_KEY "
+            "(or MINI_GW_ALLOW_INSECURE_DEFAULTS=1 for a throwaway local instance)"
+        )
+    if settings.ui_password and len(settings.ui_password) < 8:
+        raise RuntimeError("MINI_GW_UI_PASSWORD must be at least 8 characters")
 
 
 async def _audit_providers(settings: Settings) -> None:
@@ -80,6 +96,7 @@ async def _sweep_reservations(settings: Settings) -> None:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="mini-llm-gateway", version="0.1.0", lifespan=lifespan)
+    app.state.settings = get_settings()
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(GatewayError, gateway_error_handler)
     app.add_exception_handler(Exception, unhandled_error_handler)
@@ -91,7 +108,9 @@ def create_app() -> FastAPI:
     app.include_router(usage.router)
     web = Path(__file__).resolve().parent / "web"
     if web.is_dir():
-        app.mount("/ui", StaticFiles(directory=web, html=True), name="ui")
+        # The login routes must be registered before the mount, or the mount swallows them.
+        app.include_router(web_gate.router)
+        app.mount("/ui", web_gate.GuardedStatic(directory=web, html=True), name="ui")
     return app
 
 

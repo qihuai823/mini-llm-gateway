@@ -79,8 +79,14 @@ async def relay(
     started: float,
     state: StreamState,
     total_s: float = 0.0,
+    alias: str | None = None,
 ) -> AsyncIterator[bytes]:
-    """Passes upstream text through unchanged while watching for usage, disconnects and deadlines."""
+    """Passes upstream text through while watching for usage, disconnects and deadlines.
+
+    When `alias` is set the `model` field of every frame is rewritten to the alias the caller asked
+    for. Passing the vendor's model name through leaks the routing decision and breaks clients that
+    key their accounting on `model`.
+    """
     parser = SseParser()
     try:
         async for text in chunks:
@@ -93,13 +99,35 @@ async def relay(
             if await request.is_disconnected():
                 state.aborted = True
                 return
-            for payload in parser.feed(text):
+            payloads = parser.feed(text)
+            for payload in payloads:
                 state.events += 1
                 collect_payload(payload, state, started)
-            yield text.encode("utf-8")
-        for payload in parser.flush():
+            if alias is None:
+                yield text.encode("utf-8")
+            else:
+                for payload in payloads:
+                    yield _frame(payload, alias)
+        tail = parser.flush()
+        for payload in tail:
             state.events += 1
             collect_payload(payload, state, started)
+        if alias is not None:
+            for payload in tail:
+                yield _frame(payload, alias)
     except (GeneratorExit, ConnectionError):
         state.aborted = True
         raise
+
+
+def _frame(payload: str, alias: str) -> bytes:
+    """One SSE frame carrying `payload`, with the model name forced to the requested alias."""
+    if payload != DONE_MARKER:
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError:
+            event = None
+        if isinstance(event, dict) and "model" in event:
+            event["model"] = alias
+            payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+    return f"data: {payload}\n\n".encode()
