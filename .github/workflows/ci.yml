@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install tooling
-        run: pip install ruff mypy
+      - name: Install project
+        run: pip install -e ".[dev]"
       - name: Ruff
         run: ruff check . && ruff format --check .
       - name: Types
@@ -56,5 +56,9 @@ jobs:
           python-version: "3.12"
       - name: Install project
         run: pip install -e ".[dev]"
+      # Explicit rather than implicit: the suite also creates the schema, but doing it here makes
+      # a failure read as "schema did not get created" instead of 21 unrelated relation errors.
+      - name: Create schema
+        run: python scripts/init_db.py
       - name: Tests
         run: python -m pytest -q
