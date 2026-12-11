@@ -1,0 +1,36 @@
+{
+  "kind": "single",
+  "captured_at": "2026-12-11T12:33:17.691826+00:00",
+  "request_id": "2c8ba3b849294151b46e3e30b791bd7d",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 71,
+    "total_tokens": 164,
+    "completion_tokens": 93,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 71
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 33,
+      "text_tokens": 93
+    }
+  },
+  "latency_ms": 1485,
+  "prompt": "列出三种常见的缓存失效策略，每个一行。",
+  "direct_usage": {
+    "prompt_tokens": 71,
+    "total_tokens": 253,
+    "completion_tokens": 182,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 71
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 156,
+      "text_tokens": 182
+    }
+  },
+  "direct_status": 200
+}

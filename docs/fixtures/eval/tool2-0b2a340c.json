@@ -1,0 +1,22 @@
+{
+  "kind": "tool-2",
+  "captured_at": "2026-12-11T12:34:21.136037+00:00",
+  "request_id": "0b2a340c1f6b4c95bf42c399489427d4",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 393,
+    "total_tokens": 433,
+    "completion_tokens": 40,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 393
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 15,
+      "text_tokens": 40
+    }
+  },
+  "latency_ms": 989,
+  "prompt": "查上海天气，必须调用工具"
+}

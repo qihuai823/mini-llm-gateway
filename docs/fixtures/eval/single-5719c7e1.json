@@ -1,0 +1,36 @@
+{
+  "kind": "single",
+  "captured_at": "2026-12-11T12:33:23.610848+00:00",
+  "request_id": "5719c7e1edb74221acc1ed07058ba46f",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 68,
+    "total_tokens": 130,
+    "completion_tokens": 62,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 68
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 40,
+      "text_tokens": 62
+    }
+  },
+  "latency_ms": 1277,
+  "prompt": "用一句话解释什么是幂等。",
+  "direct_usage": {
+    "prompt_tokens": 68,
+    "total_tokens": 127,
+    "completion_tokens": 59,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 68
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 38,
+      "text_tokens": 59
+    }
+  },
+  "direct_status": 200
+}

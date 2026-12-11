@@ -1,0 +1,36 @@
+{
+  "kind": "single",
+  "captured_at": "2026-12-11T12:31:59.694186+00:00",
+  "request_id": "6dfc97e6a3be43e092baec8f37ade914",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 75,
+    "total_tokens": 393,
+    "completion_tokens": 318,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 75
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 184,
+      "text_tokens": 318
+    }
+  },
+  "latency_ms": 3852,
+  "prompt": "写一个 SQL 语句查询最近 7 天的订单数。",
+  "direct_usage": {
+    "prompt_tokens": 75,
+    "total_tokens": 293,
+    "completion_tokens": 218,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 75
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 91,
+      "text_tokens": 218
+    }
+  },
+  "direct_status": 200
+}

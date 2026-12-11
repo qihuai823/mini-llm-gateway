@@ -19,6 +19,7 @@
 | **G7** 流式中断无自动化 | ⏸ 暂缓 | 已有 `test_stream_state.py` 覆盖 relay 层；端到端 B5 留给评测 |
 | **G10** 无独立 oracle | ✅ **已完成** | `scripts/eval/oracle.py`：独立实现公式 + 直连 asyncpg，**不导入任何 `app.*`**（由 `tests/unit/test_oracle_isolation.py` 用 AST 强制）。自检 9/9 通过；对真实账本 **1843 行重算 0 差异**（CNY 89078=89078，USD 32480=32480） |
 | **G11** 无崩溃恢复验证 | ⏳ 评测项 | E7 |
+| **G12** 失败账本行无 provider | ⏳ 待修（评测发现） | 真实上游超时那次的 failed 行 `provider` 为 NULL，导致**无法统计"哪家厂商失败率更高"**。修法：`run_with_fallback` 抛错时带出最后尝试的部署行。见 `EVAL_RESULTS_USAGE.md` 4.2 |
 
 ---
 

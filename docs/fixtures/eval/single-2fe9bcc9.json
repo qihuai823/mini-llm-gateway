@@ -1,0 +1,36 @@
+{
+  "kind": "single",
+  "captured_at": "2026-12-11T12:32:31.019946+00:00",
+  "request_id": "2fe9bcc9ae364d23aa0d1c2e230bc9d9",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 73,
+    "total_tokens": 130,
+    "completion_tokens": 57,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 73
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 50,
+      "text_tokens": 57
+    }
+  },
+  "latency_ms": 1091,
+  "prompt": "把 'hello world' 反转，只输出结果。",
+  "direct_usage": {
+    "prompt_tokens": 73,
+    "total_tokens": 124,
+    "completion_tokens": 51,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 73
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 44,
+      "text_tokens": 51
+    }
+  },
+  "direct_status": 200
+}

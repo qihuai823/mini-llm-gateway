@@ -1,0 +1,36 @@
+{
+  "kind": "single",
+  "captured_at": "2026-12-11T12:32:15.415812+00:00",
+  "request_id": "c36d3cbd61a848bbb319acd45654e023",
+  "alias": "chat-qwen-direct",
+  "vendor_model": "qwen3.8-flash",
+  "usage": {
+    "prompt_tokens": 74,
+    "total_tokens": 384,
+    "completion_tokens": 310,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 74
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 304,
+      "text_tokens": 310
+    }
+  },
+  "latency_ms": 3839,
+  "prompt": "把一个 3 位数乘以 7，只需给出结果。",
+  "direct_usage": {
+    "prompt_tokens": 74,
+    "total_tokens": 378,
+    "completion_tokens": 304,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 74
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 298,
+      "text_tokens": 304
+    }
+  },
+  "direct_status": 200
+}
