@@ -32,9 +32,14 @@
   .row > * { flex: 1; }
   .out { min-height: 320px; white-space: pre-wrap; word-break: break-word;
          background: #0b0f14; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-  .meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px;
-          margin-top: 12px; font-size: 13px; }
-  .meta div span:first-child { color: var(--muted); }
+  .status { display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+            margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+            font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+  .status .grp { display: inline-flex; align-items: center; gap: 6px; }
+  .status .ico { color: var(--muted); font-size: 12px; }
+  .status .dim, .meta .dim { color: var(--muted); }
+  .meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 16px;
+          margin-top: 10px; font-size: 12px; color: var(--muted); }
   .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
           border: 1px solid var(--line); }
   .ok { color: var(--ok); border-color: var(--ok); }
@@ -87,7 +92,8 @@
   <section>
     <div class="panel">
       <div class="out" id="output">等待请求…</div>
-      <div class="meta" id="meta"></div>
+      <div class="status" id="status"></div>
+      <div class="meta" id="detail"></div>
     </div>
   </section>
 </main>

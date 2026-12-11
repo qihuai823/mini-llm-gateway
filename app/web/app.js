@@ -3,31 +3,52 @@ const $ = (id) => document.getElementById(id);
 const KEY_STORE = "mini_gw_key";
 
 const output = $("output");
-const meta = $("meta");
+const status = $("status");
+const detail = $("detail");
 const keyInput = $("key");
 const aliasSelect = $("alias");
 
 keyInput.value = localStorage.getItem(KEY_STORE) || "";
 keyInput.addEventListener("change", () => localStorage.setItem(KEY_STORE, keyInput.value.trim()));
 
-function setMeta(pairs) {
-  meta.innerHTML = "";
-  for (const [label, value, cls] of pairs) {
-    const cell = document.createElement("div");
-    cell.innerHTML = `<span>${label}</span> <span class="${cls || ""}">${value}</span>`;
-    meta.appendChild(cell);
-  }
+const SYMBOL = { CNY: "¥", USD: "$" };
+
+function money(micros, currency) {
+  const amount = micros / 1_000_000;
+  const symbol = SYMBOL[currency] || "";
+  const fixed = amount < 0.01 ? amount.toFixed(6) : amount.toFixed(4);
+  return `${symbol}${fixed} <span class="dim">·</span> ${micros} 微元 ${currency}`;
 }
 
-function chip(text, cls) {
-  return `<span class="chip ${cls}">${text}</span>`;
+function percent(part, whole) {
+  if (!whole) return "0%";
+  const value = (part / whole) * 100;
+  return `${value >= 99.95 ? "99.9" : value.toFixed(value >= 10 ? 0 : 1)}%`;
+}
+
+function group(icon, html) {
+  return `<span class="grp"><span class="ico">${icon}</span>${html}</span>`;
+}
+
+function renderStatus(html) {
+  status.innerHTML = html;
+}
+
+function renderDetail(pairs) {
+  detail.innerHTML = pairs
+    .map(([label, value]) => `<div><span class="dim">${label}</span> <span>${value}</span></div>`)
+    .join("");
+}
+
+function errorBar(code, text) {
+  renderStatus(group("✕", `<span class="bad">${code}</span> <span class="dim">·</span> ${text}`));
 }
 
 async function loadModels() {
   const key = keyInput.value.trim();
   if (!key) return;
-  const res = await fetch("/v1/models", { headers: { Authorization: `Bearer ${key}` } });
-  if (!res.ok) return;
+  const res = await fetch("/v1/models", { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
+  if (!res || !res.ok) return;
   const body = await res.json();
   aliasSelect.innerHTML = "";
   for (const item of body.data) {
@@ -42,7 +63,7 @@ async function loadModels() {
 }
 
 // Frames can be split anywhere by the network, so parse on newlines and keep a buffer.
-function frameReader(handle) {
+function frameReader() {
   let buffer = "";
   return (chunk) => {
     buffer += chunk;
@@ -76,7 +97,8 @@ async function send() {
   };
 
   output.textContent = "";
-  setMeta([["状态", "请求中…"]]);
+  renderStatus(group("◌", "请求中…"));
+  renderDetail([]);
   $("send").disabled = true;
   const started = performance.now();
 
@@ -90,11 +112,10 @@ async function send() {
     const requestId = res.headers.get("x-mini-request-id") || "";
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      const code = (err.error || {}).code || res.status;
       output.textContent = JSON.stringify(err, null, 2);
-      setMeta([
-        ["状态", chip(`${res.status} ${(err.error || {}).code || ""}`, "bad")],
-        ["request", requestId.slice(0, 8)],
-      ]);
+      errorBar(code, `${res.status} · ${(err.error || {}).message || ""}`);
+      renderDetail([["request", requestId.slice(0, 8)]]);
       return;
     }
 
@@ -132,38 +153,51 @@ async function send() {
       output.textContent = ((json.choices || [])[0] || {}).message?.content || "";
     }
 
-    const elapsed = Math.round(performance.now() - started);
-    // Ask the gateway what it recorded, rather than trusting the client's own arithmetic.
-    let detail = null;
+    const elapsed = performance.now() - started;
+
+    // Ask the gateway what it recorded rather than trusting the client's own arithmetic.
+    let info = null;
     if (requestId) {
-      const info = await fetch(`/v1/requests/${requestId}`, { headers: { Authorization: `Bearer ${key}` } });
-      if (info.ok) detail = await info.json();
+      const res2 = await fetch(`/v1/requests/${requestId}`, { headers: { Authorization: `Bearer ${key}` } });
+      if (res2.ok) info = await res2.json();
     }
 
-    const pairs = [
-      ["状态", chip("200", "ok"), ""],
-      ["耗时", `${elapsed} ms`],
-      ["request", requestId.slice(0, 8)],
-      ["TTFT", ttft === null ? "-" : `${ttft} ms`],
-    ];
-    if (detail) {
-      pairs.push(["厂商", detail.provider || "-"]);
-      pairs.push(["模型", detail.upstream_model || "-"]);
-      pairs.push(["token", `${detail.input_tokens} in / ${detail.output_tokens} out`]);
-      pairs.push(["缓存命中", String(detail.cached_tokens)]);
-      pairs.push(["费用", `${detail.cost_micros} ${detail.currency}`]);
-      pairs.push(["记账", detail.estimated ? chip("估算", "warn") : chip("上游 usage", "ok")]);
-    } else if (usage) {
-      pairs.push(["token", `${usage.prompt_tokens} in / ${usage.completion_tokens} out`]);
+    const seconds = elapsed / 1000;
+    if (info) {
+      const speed = seconds > 0 ? Math.round(info.output_tokens / seconds) : 0;
+      renderStatus(
+        [
+          group("◷", `1 轮 · ${seconds.toFixed(2)}s · ${speed} tok/s`),
+          group("💰", money(info.cost_micros, info.currency)),
+          group("🗄", `缓存命中 ${percent(info.cached_tokens, info.input_tokens)}`),
+        ].join(""),
+      );
+      const okStatus = info.status === "success";
+      const ttftShown = ttft ?? info.ttft_ms;
+      renderDetail([
+        ["状态", okStatus ? '<span class="ok">200</span>' : `<span class="bad">${info.http_status}</span>`],
+        ["厂商", info.provider || "-"],
+        ["模型", info.upstream_model || "-"],
+        ["token", `${info.input_tokens} in / ${info.output_tokens} out`],
+        ["TTFT", ttftShown === null || ttftShown === undefined ? "-" : `${ttftShown} ms`],
+        ["request", requestId.slice(0, 8)],
+        ["记账", info.estimated ? '<span class="warn">估算</span>' : '<span class="ok">上游 usage</span>'],
+      ]);
+    } else {
+      const speed = seconds > 0 && usage ? Math.round(usage.completion_tokens / seconds) : 0;
+      renderStatus(
+        [
+          group("◷", `1 轮 · ${seconds.toFixed(2)}s · ${speed} tok/s`),
+          group("token", `${usage ? usage.prompt_tokens : 0} in / ${usage ? usage.completion_tokens : 0} out`),
+        ].join(""),
+      );
     }
-    setMeta(pairs);
   } catch (err) {
-    // A TypeError from fetch means the request never reached the gateway at all.
     const unreachable = err instanceof TypeError;
     output.textContent = unreachable
       ? "连不上网关。\n\n请确认 uvicorn 还在运行：\n  python -m uvicorn app.main:app --port 8080\n\n（这个报错来自浏览器，不是网关返回的）"
       : String(err);
-    setMeta([["状态", chip(unreachable ? "网关不可达" : "客户端异常", "bad")]]);
+    errorBar(unreachable ? "网关不可达" : "客户端异常", unreachable ? "检查 8080" : "见左侧输出");
   } finally {
     $("send").disabled = false;
   }
