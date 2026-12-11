@@ -68,13 +68,28 @@
     <div class="row">
       <div>
         <label for="maxTokens">max_tokens</label>
-        <input id="maxTokens" type="number" value="256" min="1" />
+        <input id="maxTokens" type="number" value="1024" min="1" />
       </div>
       <div>
         <label for="stream">流式</label>
         <select id="stream"><option value="1">开</option><option value="0">关</option></select>
       </div>
     </div>
+
+    <div class="row">
+      <div>
+        <label for="temperature">temperature</label>
+        <input id="temperature" type="number" step="0.1" min="0" max="2" placeholder="留空 = 厂商默认" />
+      </div>
+      <div>
+        <label for="det">可复现</label>
+        <select id="det">
+          <option value="0">否（默认）</option>
+          <option value="1">是（temperature=0）</option>
+        </select>
+      </div>
+    </div>
+    <div class="hint">「可复现」会强制 temperature=0，同样的输入得到更稳定的输出；但用量数字每次都会变。</div>
 
     <label for="prompt">Prompt</label>
     <textarea id="prompt">用一句话解释什么是幂等。</textarea>

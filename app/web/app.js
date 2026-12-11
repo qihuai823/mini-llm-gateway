@@ -131,6 +131,7 @@ async function readStream(res, appendText) {
   const feed = frameReader();
   const calls = [];
   let usage = null;
+  let finishReason = null;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -145,6 +146,7 @@ async function readStream(res, appendText) {
       if (event.usage) usage = event.usage;
       const choice = (event.choices || [])[0];
       if (!choice) continue;
+      if (choice.finish_reason) finishReason = choice.finish_reason;
       const delta = choice.delta || {};
       if (delta.content) appendText(delta.content);
       for (const call of delta.tool_calls || []) {
@@ -155,7 +157,7 @@ async function readStream(res, appendText) {
       }
     }
   }
-  return { usage, calls: calls.filter(Boolean) };
+  return { usage, finishReason, calls: calls.filter(Boolean) };
 }
 
 async function send() {
@@ -170,6 +172,8 @@ async function send() {
   const tools = toolChoice === "none" ? null : TOOL_DEFS[toolChoice];
   const stream = $("stream").value === "1";
   const messages = [{ role: "user", content: $("prompt").value }];
+  const deterministic = $("det").value === "1";
+  const typedTemperature = $("temperature").value.trim();
 
   output.textContent = "";
   renderStatus(group("◌", "请求中…"));
@@ -177,15 +181,21 @@ async function send() {
   $("send").disabled = true;
   const started = performance.now();
   const turns = [];
+  let finishReason = null;
 
   try {
     for (let turn = 1; turn <= MAX_TURNS; turn += 1) {
       const payload = {
         model: aliasSelect.value,
         messages,
-        max_tokens: Number($("maxTokens").value) || 256,
+        max_tokens: Number($("maxTokens").value) || 1024,
         stream,
       };
+      if (deterministic) {
+        payload.temperature = 0;
+      } else if (typedTemperature !== "") {
+        payload.temperature = Number(typedTemperature);
+      }
       if (tools) {
         payload.tools = tools;
         payload.tool_choice = "auto";
@@ -209,15 +219,17 @@ async function send() {
       let message;
       if (stream) {
         let text = "";
-        const { calls } = await readStream(res, (piece) => {
+        const streamed = await readStream(res, (piece) => {
           text += piece;
           output.textContent += piece;
         });
         message = { role: "assistant", content: text || null };
-        if (calls.length) message.tool_calls = calls;
+        if (streamed.finishReason) finishReason = streamed.finishReason;
+        if (streamed.calls.length) message.tool_calls = streamed.calls;
       } else {
         const body = await res.json();
         message = body.choices[0].message;
+        finishReason = body.choices[0].finish_reason || null;
         if (message.content) output.textContent += message.content;
       }
 
@@ -250,11 +262,25 @@ async function send() {
           ].join(""),
         );
         const last = turns[turns.length - 1] || {};
+        const truncated = finishReason === "length";
+        if (truncated) {
+          output.textContent += "\n\n⚠️ 输出被 max_tokens 截断（finish_reason=length），把 max_tokens 调大再试。\n";
+        }
+        const reservedTotal = turns.reduce((sum, item) => sum + (item.reserved_micros || 0), 0);
+        const costTotal = turns.reduce((sum, item) => sum + item.cost_micros, 0);
         renderDetail([
           ["状态", '<span class="ok">200</span>'],
+          [
+            "结束原因",
+            truncated
+              ? '<span class="warn">length（被截断）</span>'
+              : `<span class="${finishReason === "stop" || finishReason === null ? "ok" : "warn"}">${finishReason || "-"}</span>`,
+          ],
           ["厂商", last.provider || "-"],
           ["模型", last.upstream_model || "-"],
           ["token", `${inputTokens} in / ${outputTokens} out`],
+          ["预扣", reservedTotal ? `${reservedTotal} 微元` : "-"],
+          ["超支", costTotal > reservedTotal && reservedTotal ? `<span class="warn">+${costTotal - reservedTotal} 微元</span>` : '<span class="ok">无</span>'],
           ["工具调用", String(Math.max(turns.length - 1, 0))],
           ["request", String(last.request_id || "").slice(0, 8)],
           ["记账", last.estimated ? '<span class="warn">估算</span>' : '<span class="ok">上游 usage</span>'],
