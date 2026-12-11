@@ -1,6 +1,7 @@
 // Zero-build workbench: no bundler, no framework. Everything here is a browser primitive.
 const $ = (id) => document.getElementById(id);
 const KEY_STORE = "mini_gw_key";
+const MAX_TURNS = 4;
 
 const output = $("output");
 const status = $("status");
@@ -12,6 +13,25 @@ keyInput.value = localStorage.getItem(KEY_STORE) || "";
 keyInput.addEventListener("change", () => localStorage.setItem(KEY_STORE, keyInput.value.trim()));
 
 const SYMBOL = { CNY: "¥", USD: "$" };
+
+// The model cannot reach a vendor console, but it can reach the gateway's own ledger via this tool.
+const TOOL_DEFS = {
+  usage: [
+    {
+      type: "function",
+      function: {
+        name: "get_usage",
+        description: "Return this team's LLM spend and token usage per vendor from the gateway ledger",
+        parameters: {
+          type: "object",
+          properties: {
+            since_hours: { type: "integer", description: "Look back this many hours (1-2160)" },
+          },
+        },
+      },
+    },
+  ],
+};
 
 function money(micros, currency) {
   const amount = micros / 1_000_000;
@@ -81,6 +101,63 @@ function frameReader() {
   };
 }
 
+async function runTool(key, name, args) {
+  if (name !== "get_usage") return `unknown tool ${name}`;
+  const hours = Number(args.since_hours) || 24;
+  const res = await fetch(`/v1/usage?since_hours=${hours}`, { headers: { Authorization: `Bearer ${key}` } });
+  if (!res.ok) return `usage lookup failed: HTTP ${res.status}`;
+  const body = await res.json();
+  const lines = [`过去 ${hours} 小时的用量（来自网关账本）：`];
+  for (const row of body.rows) {
+    const yuan = (row.cost_micros / 1_000_000).toFixed(6);
+    lines.push(
+      `- ${row.provider}: ${row.requests} 次请求, 输入 ${row.input_tokens} / 缓存命中 ${row.cached_tokens}` +
+        ` / 输出 ${row.output_tokens} token, 费用 ${row.cost_micros} 微元（${yuan} ${row.currency}）`,
+    );
+  }
+  if (!body.rows.length) lines.push("- 窗口内没有记录");
+  return lines.join("\n");
+}
+
+async function fetchRequestInfo(key, requestId) {
+  if (!requestId) return null;
+  const res = await fetch(`/v1/requests/${requestId}`, { headers: { Authorization: `Bearer ${key}` } });
+  return res.ok ? await res.json() : null;
+}
+
+async function readStream(res, appendText) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const feed = frameReader();
+  const calls = [];
+  let usage = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (const raw of feed(decoder.decode(value, { stream: true }))) {
+      if (raw === "[DONE]") continue;
+      let event;
+      try {
+        event = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (event.usage) usage = event.usage;
+      const choice = (event.choices || [])[0];
+      if (!choice) continue;
+      const delta = choice.delta || {};
+      if (delta.content) appendText(delta.content);
+      for (const call of delta.tool_calls || []) {
+        const slot = calls[call.index] || (calls[call.index] = { id: "", type: "function", function: { name: "", arguments: "" } });
+        if (call.id) slot.id = call.id;
+        if (call.function && call.function.name) slot.function.name += call.function.name;
+        if (call.function && call.function.arguments) slot.function.arguments += call.function.arguments;
+      }
+    }
+  }
+  return { usage, calls: calls.filter(Boolean) };
+}
+
 async function send() {
   const key = keyInput.value.trim();
   if (!key) {
@@ -89,109 +166,117 @@ async function send() {
   }
   localStorage.setItem(KEY_STORE, key);
 
-  const body = {
-    model: aliasSelect.value,
-    messages: [{ role: "user", content: $("prompt").value }],
-    max_tokens: Number($("maxTokens").value) || 256,
-    stream: $("stream").value === "1",
-  };
+  const toolChoice = $("tools").value;
+  const tools = toolChoice === "none" ? null : TOOL_DEFS[toolChoice];
+  const stream = $("stream").value === "1";
+  const messages = [{ role: "user", content: $("prompt").value }];
 
   output.textContent = "";
   renderStatus(group("◌", "请求中…"));
   renderDetail([]);
   $("send").disabled = true;
   const started = performance.now();
+  const turns = [];
 
   try {
-    const res = await fetch("/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-
-    const requestId = res.headers.get("x-mini-request-id") || "";
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      const code = (err.error || {}).code || res.status;
-      output.textContent = JSON.stringify(err, null, 2);
-      errorBar(code, `${res.status} · ${(err.error || {}).message || ""}`);
-      renderDetail([["request", requestId.slice(0, 8)]]);
-      return;
-    }
-
-    let usage = null;
-    let ttft = null;
-
-    if (body.stream) {
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      const feed = frameReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        for (const payload of feed(decoder.decode(value, { stream: true }))) {
-          if (payload === "[DONE]") continue;
-          let event;
-          try {
-            event = JSON.parse(payload);
-          } catch {
-            continue;
-          }
-          if (event.usage) usage = event.usage;
-          const choice = (event.choices || [])[0];
-          const delta = choice && choice.delta;
-          if (!delta) continue;
-          if (delta.content) {
-            if (ttft === null) ttft = Math.round(performance.now() - started);
-            output.textContent += delta.content;
-          }
-        }
+    for (let turn = 1; turn <= MAX_TURNS; turn += 1) {
+      const payload = {
+        model: aliasSelect.value,
+        messages,
+        max_tokens: Number($("maxTokens").value) || 256,
+        stream,
+      };
+      if (tools) {
+        payload.tools = tools;
+        payload.tool_choice = "auto";
       }
-    } else {
-      const json = await res.json();
-      usage = json.usage || null;
-      output.textContent = ((json.choices || [])[0] || {}).message?.content || "";
-    }
 
-    const elapsed = performance.now() - started;
+      const res = await fetch("/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const requestId = res.headers.get("x-mini-request-id") || "";
 
-    // Ask the gateway what it recorded rather than trusting the client's own arithmetic.
-    let info = null;
-    if (requestId) {
-      const res2 = await fetch(`/v1/requests/${requestId}`, { headers: { Authorization: `Bearer ${key}` } });
-      if (res2.ok) info = await res2.json();
-    }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        output.textContent = JSON.stringify(err, null, 2);
+        errorBar((err.error || {}).code || res.status, `${res.status} · ${(err.error || {}).message || ""}`);
+        renderDetail([["request", requestId.slice(0, 8)]]);
+        return;
+      }
 
-    const seconds = elapsed / 1000;
-    if (info) {
-      const speed = seconds > 0 ? Math.round(info.output_tokens / seconds) : 0;
-      renderStatus(
-        [
-          group("◷", `${seconds.toFixed(2)}s · ${speed} tok/s`),
-          group("💰", money(info.cost_micros, info.currency)),
-          group("🗄", `缓存命中 ${percent(info.cached_tokens, info.input_tokens)}`),
-        ].join(""),
-      );
-      const okStatus = info.status === "success";
-      const ttftShown = ttft ?? info.ttft_ms;
-      renderDetail([
-        ["状态", okStatus ? '<span class="ok">200</span>' : `<span class="bad">${info.http_status}</span>`],
-        ["厂商", info.provider || "-"],
-        ["模型", info.upstream_model || "-"],
-        ["token", `${info.input_tokens} in / ${info.output_tokens} out`],
-        ["TTFT", ttftShown === null || ttftShown === undefined ? "-" : `${ttftShown} ms`],
-        ["request", requestId.slice(0, 8)],
-        ["记账", info.estimated ? '<span class="warn">估算</span>' : '<span class="ok">上游 usage</span>'],
-      ]);
-    } else {
-      const speed = seconds > 0 && usage ? Math.round(usage.completion_tokens / seconds) : 0;
-      renderStatus(
-        [
-          group("◷", `${seconds.toFixed(2)}s · ${speed} tok/s`),
-          group("token", `${usage ? usage.prompt_tokens : 0} in / ${usage ? usage.completion_tokens : 0} out`),
-        ].join(""),
-      );
+      let message;
+      if (stream) {
+        let text = "";
+        const { calls } = await readStream(res, (piece) => {
+          text += piece;
+          output.textContent += piece;
+        });
+        message = { role: "assistant", content: text || null };
+        if (calls.length) message.tool_calls = calls;
+      } else {
+        const body = await res.json();
+        message = body.choices[0].message;
+        if (message.content) output.textContent += message.content;
+      }
+
+      const info = await fetchRequestInfo(key, requestId);
+      if (info) turns.push(info);
+
+      const toolCalls = message.tool_calls || [];
+      if (!toolCalls.length) {
+        const elapsed = (performance.now() - started) / 1000;
+        const totals = {};
+        let inputTokens = 0;
+        let outputTokens = 0;
+        let cachedTokens = 0;
+        for (const item of turns) {
+          totals[item.currency] = (totals[item.currency] || 0) + item.cost_micros;
+          inputTokens += item.input_tokens;
+          cachedTokens += item.cached_tokens;
+          outputTokens += item.output_tokens;
+        }
+        const speed = elapsed > 0 ? Math.round(outputTokens / elapsed) : 0;
+        const costHtml = Object.entries(totals)
+          .map(([currency, micros]) => money(micros, currency))
+          .join(" &nbsp;+&nbsp; ");
+        const clock = turns.length > 1 ? `${turns.length} 轮 · ${elapsed.toFixed(2)}s · ${speed} tok/s` : `${elapsed.toFixed(2)}s · ${speed} tok/s`;
+        renderStatus(
+          [
+            group("◷", clock),
+            group("💰", costHtml || "-"),
+            group("🗄", `缓存命中 ${percent(cachedTokens, inputTokens)}`),
+          ].join(""),
+        );
+        const last = turns[turns.length - 1] || {};
+        renderDetail([
+          ["状态", '<span class="ok">200</span>'],
+          ["厂商", last.provider || "-"],
+          ["模型", last.upstream_model || "-"],
+          ["token", `${inputTokens} in / ${outputTokens} out`],
+          ["工具调用", String(Math.max(turns.length - 1, 0))],
+          ["request", String(last.request_id || "").slice(0, 8)],
+          ["记账", last.estimated ? '<span class="warn">估算</span>' : '<span class="ok">上游 usage</span>'],
+        ]);
+        return;
+      }
+
+      messages.push(message);
+      for (const call of toolCalls) {
+        let args = {};
+        try {
+          args = JSON.parse(call.function.arguments || "{}");
+        } catch {
+          args = {};
+        }
+        output.textContent += `\n→ ${call.function.name}(${JSON.stringify(args)})\n`;
+        const result = await runTool(key, call.function.name, args);
+        output.textContent += `${result}\n\n`;
+        messages.push({ role: "tool", tool_call_id: call.id, content: result });
+      }
     }
+    output.textContent += `\n达到 ${MAX_TURNS} 轮上限，停止。\n`;
   } catch (err) {
     const unreachable = err instanceof TypeError;
     output.textContent = unreachable
