@@ -49,6 +49,23 @@ DEEPSEEK_PRICES = {
     },
 }
 
+"""CNY per 1M tokens, taken from
+https://help.aliyun.com/zh/model-studio/qwen3-8-flash on 2026-12-10 (华北2 北京, 原价).
+
+Qwen has no peak/off-peak split, so the multiplier stays unset. Note the currency is CNY while
+DeepSeek's rows are USD: `spend_logs.currency` keeps them apart per row, but any total that sums
+`cost_micros` across vendors is mixing units. See docs/PRICING.md.
+"""
+
+QWEN_PRICES = {
+    "qwen3.8-flash": {
+        "input_micros_per_1m": 800_000,  # 0.8 元
+        "cached_micros_per_1m": 100_000,  # 0.1 元, cache hit
+        "output_micros_per_1m": 2_700_000,  # 2.7 元
+        "reasoning_micros_per_1m": None,  # thinking tokens are billed as output
+    },
+}
+
 
 def next_utc_midnight(now: datetime | None = None) -> datetime:
     current = now or datetime.now(UTC)
@@ -110,6 +127,7 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
         deepseek_url = provider_env.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
         ollama_url = provider_env.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
         ollama_model = provider_env.get("OLLAMA_MODEL", "qwen2.5:3b")
+        qwen_key = provider_env.get("QWEN_API_KEY", "placeholder-not-a-real-key")
 
         credentials = [
             ProviderCredential(
@@ -144,10 +162,18 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                 secret_cipher=b"",
                 secret_hint="none",  # noqa: S106  # a loopback server takes no credential
             ),
+            ProviderCredential(
+                org_id=org.id,
+                provider="qwen",
+                name="qwen-primary",
+                base_url=provider_env.get("QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+                secret_cipher=encrypt(settings, qwen_key),
+                secret_hint=qwen_key[-4:],
+            ),
         ]
         session.add_all(credentials)
         await session.flush()
-        primary, backup, mock_cred, ollama_cred = credentials
+        primary, backup, mock_cred, ollama_cred, qwen_cred = credentials
 
         deployments = [
             Deployment(
@@ -164,6 +190,16 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                 upstream_model="deepseek-flash",
                 tier="standard",
                 priority=2,
+                weight=1,
+            ),
+            # Third in line, and the only one from a different vendor: this is what makes
+            # "cross-vendor failover" a real code path instead of a mock-only claim.
+            Deployment(
+                alias_id=by_alias["chat-fast"].id,
+                credential_id=qwen_cred.id,
+                upstream_model="qwen3.8-flash",
+                tier="standard",
+                priority=3,
                 weight=1,
             ),
             Deployment(
@@ -251,6 +287,21 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                     peak_multiplier_bp=20_000,
                     peak_windows=PEAK_WINDOWS,
                     peak_weekdays_only=True,
+                    effective_from=datetime.now(UTC),
+                )
+            )
+
+        for model_name, price in QWEN_PRICES.items():
+            session.add(
+                PriceVersion(
+                    provider="qwen",
+                    upstream_model=model_name,
+                    version=1,
+                    currency="CNY",
+                    input_micros_per_1m=price["input_micros_per_1m"],
+                    cached_micros_per_1m=price["cached_micros_per_1m"],
+                    output_micros_per_1m=price["output_micros_per_1m"],
+                    reasoning_micros_per_1m=price["reasoning_micros_per_1m"],
                     effective_from=datetime.now(UTC),
                 )
             )

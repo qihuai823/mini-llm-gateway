@@ -1,0 +1,4 @@
+{
+  "status": 404,
+  "body": "{\"error\":{\"message\":\"The model `definitely-not-a-model` does not exist or you do not have access to it.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"model_not_found\"},\"request_id\":\"31db833a-9945-9a82-8011-d5b7a0639350\"}"
+}

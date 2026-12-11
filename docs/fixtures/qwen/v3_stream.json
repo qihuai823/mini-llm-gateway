@@ -1,0 +1,18 @@
+{
+  "include_usage": false,
+  "events": 24,
+  "usage": {
+    "prompt_tokens": 67,
+    "total_tokens": 138,
+    "completion_tokens": 71,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "text_tokens": 67
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 58,
+      "text_tokens": 71
+    }
+  },
+  "ttft_ms": 654
+}

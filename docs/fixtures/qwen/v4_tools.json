@@ -1,0 +1,45 @@
+{
+  "status": 200,
+  "body": {
+    "id": "chatcmpl-e5538b2b-9e33-913d-882e-88befb6d7bd4",
+    "object": "chat.completion",
+    "created": 1796966162,
+    "model": "qwen3.8-flash",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "reasoning_content": "The user wants the weather in Shanghai using the tool. That's a single call.",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "call_4345491ac6174ac4aa2691cc",
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "arguments": "{\"city\": \"Shanghai\"}"
+              },
+              "index": 0
+            }
+          ]
+        },
+        "finish_reason": "tool_calls",
+        "logprobs": null
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 324,
+      "total_tokens": 370,
+      "completion_tokens": 46,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "text_tokens": 324
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 17,
+        "text_tokens": 46
+      }
+    }
+  }
+}

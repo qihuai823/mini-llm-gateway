@@ -30,8 +30,10 @@ async def main() -> int:
         rows = (await session.execute(select(SpendLog).where(SpendLog.price_version_id.is_not(None)))).scalars().all()
 
     discrepancies: list[Discrepancy] = []
-    stored_total = 0
-    recomputed_total = 0
+    # Totals are grouped by currency: DeepSeek bills in USD and Qwen in CNY, so a single grand
+    # total would be adding dollars to yuan. Per-row comparison is unaffected.
+    stored_by_currency: dict[str, int] = {}
+    recomputed_by_currency: dict[str, int] = {}
 
     for row in rows:
         price = prices.get(row.price_version_id or 0)
@@ -47,16 +49,19 @@ async def main() -> int:
         )
         # Peak pricing depends on when the request ran, so the row's own timestamp is the input.
         recomputed = compute_cost_micros(usage, price, row.created_at)
-        stored_total += row.cost_micros
-        recomputed_total += recomputed
+        stored_by_currency[row.currency] = stored_by_currency.get(row.currency, 0) + row.cost_micros
+        recomputed_by_currency[row.currency] = recomputed_by_currency.get(row.currency, 0) + recomputed
         if recomputed != row.cost_micros:
             discrepancies.append(Discrepancy(row.id, row.cost_micros, recomputed))
 
     await _dispose()
 
     print(f"priced rows:      {len(rows)}")
-    print(f"stored total:     {stored_total} micros")
-    print(f"recomputed total: {recomputed_total} micros")
+    for currency in sorted(stored_by_currency):
+        print(
+            f"  {currency}: stored={stored_by_currency[currency]} micros "
+            f"recomputed={recomputed_by_currency.get(currency, 0)} micros"
+        )
     print(f"discrepancies:    {len(discrepancies)}")
     for item in discrepancies[:20]:
         print(f"  spend_log {item.spend_log_id}: stored={item.stored} recomputed={item.recomputed}")

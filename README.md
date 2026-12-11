@@ -44,7 +44,7 @@ curl localhost:8080/health
 ## 已实现
 
 - 10 张表的 ORM 模型（含账本、价格版本、预算窗口）
-- provider 适配层：`deepseek`（真实云厂商）+ `ollama`（真实本机模型，走 OpenAI 兼容面）+ `mock`（可注入 429/500/空响应/坏 JSON/慢响应）
+- provider 适配层：`deepseek` 与 `qwen`（两家真实云厂商，共用 `OpenAICompatibleAdapter`）+ `ollama`（真实本机模型）+ `mock`（可注入 429/500/空响应/坏 JSON/慢响应）
 - 虚拟 Key 鉴权：sha256 摘要 + 本地 TTL 缓存 + 吊销与过期分开报错 + `evict_and_broadcast`
 - 选路：优先级分组 + 组内加权随机
 - `POST /v1/chat/completions`（流式 + 非流式）
@@ -102,6 +102,8 @@ app/store/      ORM 与仓储
 ```
 200  正常请求 / 流式请求        → 账本记一条，流式 TTFT 有值
 200  真实 DeepSeek             → 峰时请求 35 微元（USD），与纸面计算一致（见 docs/PRICING.md）
+200  真实 Qwen（百炼）          → 123 微元（CNY），usage 的嵌套字段被正确解析（见 docs/QWEN_VERIFIED.md）
+200  DeepSeek 不可达时自动切 Qwen → 账本记 provider=qwen, attempts=3（scripts/demo_failover.py）
 429  预算耗尽                   → budget_exceeded；花光预算后下一次被拒
 429  上游限流                   → upstream_rate_limited，账本 status=failed
 403  无模型权限                 → model_not_allowed，账本 status=rejected

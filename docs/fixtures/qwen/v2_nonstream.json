@@ -1,0 +1,35 @@
+{
+  "status": 200,
+  "body": {
+    "id": "chatcmpl-e48a8bd7-abc1-9157-8f13-251ba091bc73",
+    "object": "chat.completion",
+    "created": 1796966158,
+    "model": "qwen3.8-flash",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "reasoning_content": "We need to respond to user: \"Reply with exactly one word: ping\". Need final exactly one word: ping. Ensure no extra.",
+          "content": "ping"
+        },
+        "finish_reason": "stop",
+        "logprobs": null
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 68,
+      "total_tokens": 100,
+      "completion_tokens": 32,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "text_tokens": 68
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 28,
+        "text_tokens": 32
+      }
+    }
+  },
+  "elapsed_ms": 843
+}
