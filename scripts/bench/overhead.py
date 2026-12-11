@@ -61,7 +61,9 @@ def percentiles(values: list[float]) -> tuple[float, float, float]:
     )
 
 
-async def timed_post(client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict[str, Any]) -> dict[str, Any]:
+async def timed_post(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], body: dict[str, Any]
+) -> dict[str, Any]:
     started = time.perf_counter()
     try:
         response = await client.post(url, headers=headers, json=body)
