@@ -34,6 +34,7 @@ def build_entry(
     ttft_ms: int | None = None,
     started: float | None = None,
     at: datetime | None = None,
+    reserved_micros: int | None = None,
 ) -> tuple[LedgerEntry, int]:
     cost = compute_cost_micros(usage, price, at) if usage is not None and price is not None else 0
     if usage is not None and price is None:
@@ -62,6 +63,7 @@ def build_entry(
         estimated=bool(usage and usage.source == "estimated"),
         incomplete=incomplete,
         price_version_id=price.version_id if price else None,
+        reserved_micros=reserved_micros,
         cost_micros=cost,
         currency=price.currency if price else "CNY",
         ttft_ms=ttft_ms,
@@ -92,3 +94,25 @@ async def record_quietly(request_id: UUID, principal: Principal, **fields: objec
     except LedgerWriteFailed as exc:
         log_event("ledger.write_failed_for_rejection", request_id=str(request_id), error=str(exc)[:200])
         return 0
+
+
+def note_overshoot(*, request_id: UUID, alias: str | None, reserved: int | None, actual: int) -> None:
+    """Record when a settlement charged more than the request reserved.
+
+    Option C of the budget design: the reservation is a conservative estimate, not a hard ceiling.
+    A request whose real cost exceeds it is still served, but the difference is counted, logged and
+    written to the ledger so the gap is visible instead of silent.
+    """
+    if reserved is None or actual <= reserved:
+        return
+    over = actual - reserved
+    metrics.budget_overshoots.inc()
+    metrics.budget_overshoot_micros.inc(over)
+    log_event(
+        "budget.overshoot",
+        request_id=str(request_id),
+        alias=alias,
+        reserved_micros=reserved,
+        actual_micros=actual,
+        over_micros=over,
+    )

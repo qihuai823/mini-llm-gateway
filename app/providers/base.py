@@ -16,6 +16,9 @@ class ChatRequest:
     stop: tuple[str, ...] | None = None
     tools: tuple[Mapping[str, Any], ...] | None = None
     tool_choice: str | Mapping[str, Any] | None = None
+    # Forwarded upstream as `Idempotency-Key` when the caller supplies one, so a retried request
+    # that the vendor already processed is not billed twice.
+    idempotency_key: str | None = None
     # Fields a client may legitimately send. Every one of them used to be dropped silently, which
     # changed model behaviour without any error; see docs/STREAM_AUDIT.md gap G4.
     n: int | None = None

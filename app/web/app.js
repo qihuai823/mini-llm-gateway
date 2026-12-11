@@ -1,6 +1,6 @@
 // Zero-build workbench: no bundler, no framework. Everything here is a browser primitive.
 const $ = (id) => document.getElementById(id);
-const KEY_STORE = "mini_gw_key";
+const KEY_STORE = "mini_gw_key"; // session-only: a key left in localStorage outlives the tab
 const MAX_TURNS = 4;
 
 const output = $("output");
@@ -9,8 +9,8 @@ const detail = $("detail");
 const keyInput = $("key");
 const aliasSelect = $("alias");
 
-keyInput.value = localStorage.getItem(KEY_STORE) || "";
-keyInput.addEventListener("change", () => localStorage.setItem(KEY_STORE, keyInput.value.trim()));
+keyInput.value = sessionStorage.getItem(KEY_STORE) || "";
+keyInput.addEventListener("change", () => sessionStorage.setItem(KEY_STORE, keyInput.value.trim()));
 
 const SYMBOL = { CNY: "¥", USD: "$" };
 
@@ -164,7 +164,7 @@ async function send() {
     output.textContent = "先填虚拟 Key";
     return;
   }
-  localStorage.setItem(KEY_STORE, key);
+  sessionStorage.setItem(KEY_STORE, key);
 
   const toolChoice = $("tools").value;
   const tools = toolChoice === "none" ? null : TOOL_DEFS[toolChoice];

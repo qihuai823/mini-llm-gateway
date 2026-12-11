@@ -9,6 +9,7 @@ from uuid import UUID
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import redis_client as redis
 from app import web_gate
@@ -63,6 +64,9 @@ def refuse_default_secrets(settings: Settings) -> None:
             "refusing to start with the default master key: set MINI_GW_MASTER_KEY "
             "(or MINI_GW_ALLOW_INSECURE_DEFAULTS=1 for a throwaway local instance)"
         )
+    if settings.encryption_key and len(settings.encryption_key) < 16:
+        # Credential ciphertext carries no key id: a short key here is a silent data-loss risk.
+        raise RuntimeError("MINI_GW_ENCRYPTION_KEY must be at least 16 characters")
     if settings.ui_password and len(settings.ui_password) < 8:
         raise RuntimeError("MINI_GW_UI_PASSWORD must be at least 8 characters")
 
@@ -99,6 +103,7 @@ def create_app() -> FastAPI:
     app.state.settings = get_settings()
     app.add_middleware(RequestContextMiddleware)
     app.add_exception_handler(GatewayError, gateway_error_handler)
+    app.add_exception_handler(StarletteHTTPException, http_error_handler)
     app.add_exception_handler(Exception, unhandled_error_handler)
     app.include_router(health.router)
     app.include_router(chat.router)
@@ -112,6 +117,19 @@ def create_app() -> FastAPI:
         app.include_router(web_gate.router)
         app.mount("/ui", web_gate.GuardedStatic(directory=web, html=True), name="ui")
     return app
+
+
+async def http_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Unknown paths and methods must still look like OpenAI errors to SDK clients."""
+    assert isinstance(exc, StarletteHTTPException)
+    code = {
+        404: ErrorCode.not_found,
+        405: ErrorCode.invalid_request,
+        413: ErrorCode.payload_too_large,
+    }.get(exc.status_code, ErrorCode.invalid_request)
+    detail = exc.detail if isinstance(exc.detail, str) else "request failed"
+    error = GatewayError(code, detail)
+    return JSONResponse(error.to_body(_request_id_of(request)), status_code=exc.status_code)
 
 
 async def gateway_error_handler(request: Request, exc: Exception) -> JSONResponse:

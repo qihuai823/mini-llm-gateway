@@ -33,7 +33,7 @@ from app.services.chat import (
     usage_of,
 )
 from app.services.dispatch import run_with_fallback
-from app.services.ledger_writer import record, record_quietly
+from app.services.ledger_writer import note_overshoot, record, record_quietly
 from app.store import repos
 from app.store.db import get_sessionmaker
 from app.usage.ledger import LedgerWriteFailed
@@ -86,7 +86,7 @@ async def chat_completions(request: Request) -> Response:
     async with sessionmaker() as session:
         principal = await authenticate(request, settings, session)
         body = parse_body(await read_json(request, settings))
-        chat_request = to_chat_request(body)
+        chat_request = to_chat_request(body, request.headers.get("idempotency-key"))
 
         try:
             _, deployments, price = await resolve_target(session, principal, body.model)
@@ -233,6 +233,13 @@ async def complete_response(
             price=price,
             started=started,
             at=started_at,
+            reserved_micros=reservation.amount_micros if reservation else None,
+        )
+        note_overshoot(
+            request_id=request_id,
+            alias=body.model,
+            reserved=reservation.amount_micros if reservation else None,
+            actual=cost_micros,
         )
     except LedgerWriteFailed as exc:
         # The upstream call already happened and is already paid for. Reporting success here would

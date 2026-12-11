@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Request
 
 from app.api.chat import authenticate
@@ -8,6 +10,9 @@ from app.store import repos
 from app.store.db import get_sessionmaker
 
 router = APIRouter()
+
+# OpenAI ships real Unix timestamps here; a constant 0 trips clients that sort or cache on it.
+PROCESS_STARTED_AT = int(time.time())
 
 
 @router.get("/v1/models")
@@ -21,5 +26,8 @@ async def list_models(request: Request) -> dict[str, object]:
 
     return {
         "object": "list",
-        "data": [{"id": alias, "object": "model", "created": 0, "owned_by": "mini-llm-gateway"} for alias in aliases],
+        "data": [
+            {"id": alias, "object": "model", "created": PROCESS_STARTED_AT, "owned_by": "mini-llm-gateway"}
+            for alias in aliases
+        ],
     }

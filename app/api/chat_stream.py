@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import datetime
 from uuid import UUID
@@ -119,6 +120,17 @@ async def stream_response(
             # Cancellation is how a client disconnect usually surfaces here.
             state.aborted = True
             raise
+        except Exception as exc:  # noqa: BLE001  # the response has already started
+            # A truncated stream with no error is indistinguishable from success for the caller.
+            # OpenAI clients need an explicit error event to tell the two apart.
+            log_event(
+                "stream.upstream_failed",
+                request_id=str(request_id),
+                provider=row.provider,
+                error=str(exc)[:200],
+            )
+            yield error_frame(request_id, scrub_upstream_message(str(exc)) or "upstream stream failed")
+            state.aborted = True
         finally:
             task = _spawn_finish()
             try:
@@ -197,3 +209,9 @@ async def _finish(
         output_tokens=usage.output_tokens,
         estimated=usage.source == "estimated",
     )
+
+
+def error_frame(request_id: UUID, message: str) -> bytes:
+    """An SSE frame carrying an OpenAI-shaped error, so a mid-stream failure is not silent."""
+    body = {"error": {"message": message, "type": "api_error", "code": "upstream_error", "request_id": request_id.hex}}
+    return f"data: {json.dumps(body, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()

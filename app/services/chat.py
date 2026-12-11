@@ -137,6 +137,7 @@ async def call_upstream(
             attempt=attempt,
             max_attempts=budget_of_attempts,
             retry_after_s=retry_after,
+            retry_server_errors=settings.retry_upstream_status,
         ):
             if retry_after:
                 await asyncio.sleep(min(retry_after, 2.0))

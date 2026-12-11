@@ -23,6 +23,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.crypto import encrypt
 from app.providers.registry import has_dedicated_adapter
+from app.security import UnsafeURLError, validate_base_url
 from app.store import db
 from app.store.models import Deployment, ModelAccess, ModelAlias, PriceVersion, ProviderCredential, Team
 
@@ -34,6 +35,13 @@ async def find_alias_async(session, alias: str) -> ModelAlias | None:
 
 async def main(args: argparse.Namespace) -> int:
     settings = get_settings()
+    try:
+        # A base_url is an SSRF surface: without this check an admin typo can point the gateway at an
+        # internal service. Loopback needs MINI_GW_ALLOW_LOOPBACK_UPSTREAM=1.
+        validate_base_url(args.base_url, allow_loopback=settings.allow_loopback_upstream)
+    except UnsafeURLError as exc:
+        print(f"refusing base_url {args.base_url!r}: {exc}")
+        return 2
 
     async with db.get_sessionmaker(settings)() as session:
         org_id = (

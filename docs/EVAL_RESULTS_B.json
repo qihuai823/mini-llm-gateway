@@ -1,40 +1,40 @@
 {
-  "ran_at": "2026-12-11T12:44:05.037765+00:00",
+  "ran_at": "2026-12-11T17:14:55.245346+00:00",
   "phase": "B",
   "results": [
     {
       "case": "B1",
       "ok": true,
-      "detail": "status=200 ct=text/event-stream frames=53 done=True",
+      "detail": "status=200 ct=text/event-stream frames=68 done=True",
       "observed": {
-        "frames": 53,
-        "rid": "67e4de32feac4eb09b934c22fe08f99c"
+        "frames": 68,
+        "rid": "52177327ad42435a937188a13ab2a6cf"
       }
     },
     {
       "case": "B2",
       "ok": true,
-      "detail": "ttft_ms=2180",
+      "detail": "ttft_ms=2590",
       "observed": {
-        "ttft": 2180
+        "ttft": 2590
       }
     },
     {
       "case": "B3a",
       "ok": true,
-      "detail": "frame=68/161 ledger=68/161 estimated=False",
+      "detail": "frame=68/204 ledger=68/204 estimated=False",
       "observed": {
         "frame_usage": {
           "prompt_tokens": 68,
-          "total_tokens": 229,
-          "completion_tokens": 161,
+          "total_tokens": 272,
+          "completion_tokens": 204,
           "prompt_tokens_details": {
             "cached_tokens": 0,
             "text_tokens": 68
           },
           "completion_tokens_details": {
-            "reasoning_tokens": 155,
-            "text_tokens": 161
+            "reasoning_tokens": 198,
+            "text_tokens": 204
           }
         }
       }
@@ -42,10 +42,10 @@
     {
       "case": "B4",
       "ok": true,
-      "detail": "ledger=490 oracle=490 CNY",
+      "detail": "ledger=606 oracle=606 CNY",
       "observed": {
-        "ledger": 490,
-        "oracle": 490
+        "ledger": 606,
+        "oracle": 606
       }
     },
     {
@@ -67,16 +67,16 @@
     {
       "case": "B2b",
       "ok": true,
-      "detail": "(informational) ttft_ms=710 tool_delta_frames=6",
+      "detail": "(informational) ttft_ms=777 tool_delta_frames=6",
       "observed": {
-        "ttft": 710,
+        "ttft": 777,
         "tool_frames": 6
       }
     },
     {
       "case": "B5",
       "ok": true,
-      "detail": "status=cancelled incomplete=True estimated=True tokens=12/0 cost=10 chunks=2 closed_in=3110ms",
+      "detail": "status=cancelled incomplete=True estimated=True tokens=12/0 cost=10 chunks=2 closed_in=3069ms",
       "observed": {
         "row": {
           "status": "cancelled",

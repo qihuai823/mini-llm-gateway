@@ -157,3 +157,13 @@ $env:MINI_GW_ALLOW_INSECURE_DEFAULTS = "1"
 ```powershell
 $env:MINI_GW_UI_PASSWORD = "至少8位"
 ```
+
+## 关于加密密钥
+
+凭证用 AES-GCM 加密后存库，密钥来自 `MINI_GW_ENCRYPTION_KEY`（未设置时退化为 master key）。
+
+**轮换 master key 前必须先设置独立的 `MINI_GW_ENCRYPTION_KEY`**，否则已有凭证会全部无法解密（表现为 `InvalidTag`，请求 500）。
+
+```powershell
+python -c "import secrets; print('MINI_GW_ENCRYPTION_KEY=' + secrets.token_urlsafe(32))" | Out-File -Append .env
+```

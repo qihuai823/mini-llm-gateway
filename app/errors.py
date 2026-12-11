@@ -12,6 +12,7 @@ class ErrorCode(StrEnum):
     key_expired = "key_expired"
     model_not_allowed = "model_not_allowed"
     model_not_found = "model_not_found"
+    not_found = "not_found"
     rate_limited = "rate_limited"
     budget_exceeded = "budget_exceeded"
     upstream_rate_limited = "upstream_rate_limited"
@@ -41,6 +42,7 @@ CODE_TO_TYPE: Final[dict[ErrorCode, ErrorType]] = {
     ErrorCode.key_expired: ErrorType.authentication_error,
     ErrorCode.model_not_allowed: ErrorType.permission_error,
     ErrorCode.model_not_found: ErrorType.not_found_error,
+    ErrorCode.not_found: ErrorType.not_found_error,
     ErrorCode.rate_limited: ErrorType.rate_limit_error,
     ErrorCode.budget_exceeded: ErrorType.rate_limit_error,
     ErrorCode.upstream_rate_limited: ErrorType.rate_limit_error,
@@ -61,6 +63,7 @@ CODE_TO_STATUS: Final[dict[ErrorCode, int]] = {
     ErrorCode.key_expired: 401,
     ErrorCode.model_not_allowed: 403,
     ErrorCode.model_not_found: 404,
+    ErrorCode.not_found: 404,
     ErrorCode.rate_limited: 429,
     ErrorCode.budget_exceeded: 429,
     ErrorCode.upstream_rate_limited: 429,
@@ -116,13 +119,22 @@ def should_retry_status(
     attempt: int,
     max_attempts: int,
     retry_after_s: float | None = None,
+    retry_server_errors: bool = False,
 ) -> bool:
-    """Single entry point for retry decisions. Callers must not test statuses inline."""
+    """Single entry point for retry decisions. Callers must not test statuses inline.
+
+    Retrying a 5xx or a timeout on the same deployment re-executes the request, and the vendor may
+    have already processed (and billed) the first attempt. Server errors are therefore not retried
+    by default: the cross-deployment fallback in `dispatch` already covers resilience, and it stays
+    visible through the `attempts` column of the ledger.
+    """
     if attempt + 1 >= max_attempts:
         return False
     if status == 429:
         return retry_after_s is not None and retry_after_s <= RETRY_AFTER_MAX_S
-    return status in RETRYABLE_STATUSES
+    if status not in RETRYABLE_STATUSES:
+        return False
+    return retry_server_errors
 
 
 def parse_retry_after(raw: str | None) -> float | None:

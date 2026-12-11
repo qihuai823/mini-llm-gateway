@@ -36,6 +36,14 @@ ledger_write_failures = Counter(
     "Ledger rows that could not be persisted; the request was failed rather than served free",
 )
 
+budget_overshoots = Counter(
+    "mini_gw_budget_overshoots_total",
+    "Settlements that charged more than the request reserved",
+)
+budget_overshoot_micros = Counter(
+    "mini_gw_budget_overshoot_micros_total",
+    "Micros charged beyond the reserved amount",
+)
 stream_cancellations = Counter(
     "gateway_stream_cancellations_total",
     "Streaming responses the client abandoned",

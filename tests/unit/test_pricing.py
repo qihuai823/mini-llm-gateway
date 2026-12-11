@@ -4,11 +4,9 @@ import pytest
 
 from app.providers.base import Usage
 from app.usage.pricing import (
-    TOKENS_PER_PRICE_UNIT,
     Price,
     billable_split,
     compute_cost_micros,
-    estimate_reserve_micros,
 )
 
 CHAT_PRICE = Price(
@@ -96,9 +94,3 @@ def test_billable_split_never_goes_negative() -> None:
     assert parts.cached_tokens == 5
     assert parts.output_tokens == 0
     assert parts.reasoning_tokens == 3
-
-
-def test_reserve_assumes_full_output_budget() -> None:
-    reserved = estimate_reserve_micros(usage(100, 0, 0, 0), CHAT_PRICE, max_tokens=1000)
-    assert reserved == (100 * 2_000_000 + 1000 * 3_000_000) // TOKENS_PER_PRICE_UNIT
-    assert reserved > compute_cost_micros(usage(100, 0, 50, 0), CHAT_PRICE)

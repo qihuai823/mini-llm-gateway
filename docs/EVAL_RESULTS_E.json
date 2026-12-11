@@ -1,5 +1,5 @@
 {
-  "ran_at": "2026-12-11T13:01:50.424508+00:00",
+  "ran_at": "2026-12-11T17:15:52.367927+00:00",
   "phase": "E",
   "results": [
     {
@@ -17,13 +17,13 @@
     {
       "case": "E5",
       "ok": true,
-      "detail": "statuses=[(502, 'upstream_error'), (502, 'upstream_error'), (502, 'upstream_error'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment')]",
+      "detail": "statuses=[(502, 'upstream_error'), (502, 'upstream_error'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment')]",
       "observed": {}
     },
     {
       "case": "E5-reset",
       "ok": true,
-      "detail": "cleared 38 breaker(s) so later cases start clean",
+      "detail": "cleared 440 breaker(s) so later cases start clean",
       "observed": {}
     },
     {

@@ -11,6 +11,10 @@ from app.errors import ErrorCode, GatewayError
 from app.observability import log_event
 from app.providers.base import ChatRequest
 
+# Matches the largest context window any supported vendor accepts. Without a ceiling a caller can
+# ask for 1e8 tokens, which makes every reservation estimate meaningless.
+MAX_OUTPUT_TOKENS = 200_000
+
 
 class Message(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -25,9 +29,11 @@ class ChatCompletionBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     model: str
-    messages: list[Message]
+    messages: list[Message] = Field(min_length=1)
     stream: bool = False
-    max_tokens: int | None = Field(default=None, ge=1)
+    # Upper bound matches the largest context any supported vendor accepts; without it a caller can
+    # ask for 1e8 tokens, which makes reservation estimates meaningless.
+    max_tokens: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
     temperature: float | None = None
     top_p: float | None = None
     stop: str | list[str] | None = None
@@ -76,7 +82,7 @@ def parse_body(payload: dict[str, Any]) -> ChatCompletionBody:
         raise GatewayError(ErrorCode.invalid_request, f"{location}: {first['msg']}") from exc
 
 
-def to_chat_request(body: ChatCompletionBody) -> ChatRequest:
+def to_chat_request(body: ChatCompletionBody, idempotency_key: str | None = None) -> ChatRequest:
     stop: tuple[str, ...] | None = None
     if isinstance(body.stop, str):
         stop = (body.stop,)
@@ -86,6 +92,7 @@ def to_chat_request(body: ChatCompletionBody) -> ChatRequest:
         alias=body.model,
         messages=tuple(message.model_dump(exclude_none=True) for message in body.messages),
         stream=body.stream,
+        idempotency_key=idempotency_key,
         max_tokens=body.max_tokens,
         temperature=body.temperature,
         top_p=body.top_p,

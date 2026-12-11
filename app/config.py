@@ -29,6 +29,9 @@ class Settings(BaseSettings):
 
     reserve_ttl_s: int = 900
     max_reserve_micros: int = 5_000_000
+    # Reasoning tokens are billed but are NOT bounded by `max_tokens`, so a reservation that only
+    # budgets `max_tokens` can underestimate the real cost by an order of magnitude.
+    reasoning_reserve_tokens: int = 2_048
     default_max_tokens: int = 1024
 
     rate_limit_rpm: int = 120
@@ -52,10 +55,11 @@ class Settings(BaseSettings):
     total_timeout_ms: int = 600_000
 
     max_upstream_attempts: int = 2
+    retry_upstream_status: bool = False
 
-    @property
-    def allow_loopback_upstream(self) -> bool:
-        return self.encryption_key == ""
+    # Off by default: an upstream pointing at 127.0.0.1 can reach Redis, Postgres or cloud metadata.
+    # Local models (ollama) need an explicit opt-in.
+    allow_loopback_upstream: bool = False
 
 
 @lru_cache

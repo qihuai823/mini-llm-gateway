@@ -46,7 +46,9 @@ def estimate_micros(
     if price is None:
         return 0
     est_input = estimate_messages_tokens(list(chat_request.messages))
-    est_output = chat_request.max_tokens or settings.default_max_tokens
+    # `max_tokens` does not bound reasoning tokens, which are billed as output (measured 64-228
+    # reasoning tokens for max_tokens=1). Reserve for both, or the settlement routinely overshoots.
+    est_output = (chat_request.max_tokens or settings.default_max_tokens) + settings.reasoning_reserve_tokens
     worst_case = Usage(input_tokens=est_input, cached_tokens=0, output_tokens=est_output, reasoning_tokens=0)
     return min(compute_cost_micros(worst_case, price, at or utc_now()), settings.max_reserve_micros)
 

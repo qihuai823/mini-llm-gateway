@@ -35,4 +35,5 @@ async def usage(
         "window_hours": since_hours,
         "rows": rows,
         "requests": sum(int(row["requests"]) for row in rows),
+        "overshoot_micros": sum(int(row.get("overshoot_micros") or 0) for row in rows),
     }

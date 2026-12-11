@@ -89,15 +89,3 @@ def compute_cost_micros(usage: Usage, price: Price, at: datetime | None = None) 
         numerator *= bp
         denominator *= BASIS_POINTS
     return -(-numerator // denominator)
-
-
-def estimate_reserve_micros(usage: Usage, price: Price, max_tokens: int, at: datetime | None = None) -> int:
-    """Upper bound used for budget reservation: expects the full output budget to be spent."""
-    worst_case = Usage(
-        input_tokens=usage.input_tokens,
-        cached_tokens=0,
-        output_tokens=max(max_tokens, 0),
-        reasoning_tokens=0,
-        source="estimated",
-    )
-    return compute_cost_micros(worst_case, price, at)

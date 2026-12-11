@@ -77,6 +77,7 @@ async def find_spend_log(session: AsyncSession, request_id: str, *, team_id: int
         "cached_tokens": row.cached_tokens,
         "output_tokens": row.output_tokens,
         "reasoning_tokens": row.reasoning_tokens,
+        "reserved_micros": row.reserved_micros,
         "cost_micros": row.cost_micros,
         "currency": row.currency,
         "estimated": row.estimated,
@@ -97,6 +98,14 @@ async def usage_by_provider(session: AsyncSession, *, since: datetime, team_id: 
             func.coalesce(func.sum(SpendLog.cached_tokens), 0).label("cached_tokens"),
             func.coalesce(func.sum(SpendLog.output_tokens), 0).label("output_tokens"),
             func.coalesce(func.sum(SpendLog.cost_micros), 0).label("cost_micros"),
+            func.coalesce(
+                func.sum(
+                    func.greatest(
+                        SpendLog.cost_micros - func.coalesce(SpendLog.reserved_micros, SpendLog.cost_micros), 0
+                    )
+                ),
+                0,
+            ).label("overshoot_micros"),
         )
         .where(
             SpendLog.created_at >= since,
@@ -116,6 +125,7 @@ async def usage_by_provider(session: AsyncSession, *, since: datetime, team_id: 
             "cached_tokens": int(row.cached_tokens),
             "output_tokens": int(row.output_tokens),
             "cost_micros": int(row.cost_micros),
+            "overshoot_micros": int(row.overshoot_micros),
         }
         for row in rows
     ]

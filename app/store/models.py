@@ -173,6 +173,7 @@ class SpendLog(Base):
     estimated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     incomplete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     price_version_id: Mapped[int | None] = mapped_column(ForeignKey("price_versions.id", ondelete="RESTRICT"))
+    reserved_micros: Mapped[int | None] = mapped_column(BigInteger)
     cost_micros: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     currency: Mapped[str] = mapped_column(Text, nullable=False, default="CNY")
     ttft_ms: Mapped[int | None] = mapped_column(Integer)

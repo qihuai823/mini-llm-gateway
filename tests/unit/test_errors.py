@@ -31,9 +31,12 @@ def test_balance_exhaustion_is_distinct_from_our_own_budget() -> None:
 @pytest.mark.parametrize(
     ("status", "attempt", "retry_after", "expected"),
     [
-        (500, 0, None, True),
+        # Server errors are NOT retried on the same deployment by default: the first attempt may
+        # have been processed (and billed) by the vendor. Cross-deployment fallback covers
+        # resilience instead. See `should_retry_status`.
+        (500, 0, None, False),
         (500, 1, None, False),
-        (503, 0, None, True),
+        (503, 0, None, False),
         (429, 0, 1.0, True),
         (429, 0, 5.0, False),
         (429, 0, None, False),
@@ -44,6 +47,11 @@ def test_balance_exhaustion_is_distinct_from_our_own_budget() -> None:
 )
 def test_retry_decision_is_centralized(status: int, attempt: int, retry_after: float | None, expected: bool) -> None:
     assert should_retry_status(status, attempt=attempt, max_attempts=2, retry_after_s=retry_after) is expected
+
+
+def test_server_error_retry_can_be_enabled_explicitly() -> None:
+    assert should_retry_status(503, attempt=0, max_attempts=2, retry_server_errors=True) is True
+    assert should_retry_status(503, attempt=1, max_attempts=2, retry_server_errors=True) is False
 
 
 def test_retry_after_parsing_rejects_garbage() -> None:

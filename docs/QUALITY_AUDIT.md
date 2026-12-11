@@ -541,3 +541,48 @@ curl.exe -s http://127.0.0.1:8080/v1/embeddings -H "Authorization: Bearer <key>"
 | 回归测试 | `tests/integration/test_hardening.py`（8 条） | 全过 |
 
 **仍有残余风险（不在本次修复范围）**：`/v1/*` 业务接口本身不校验来源 IP；若把端口绑到公网，仍需要一个反向代理或 WAF 在前面。
+
+---
+
+## 13. 第二轮修复记录（按"方案 C"及审计裁定）
+
+### P0-2 预扣不足（方案 C：保守预扣 + 超支可见）
+
+| 措施 | 实现 | 效果 |
+| --- | --- | --- |
+| 预扣把推理预算算进去 | `settings.reasoning_reserve_tokens = 2048`，`est_output = max_tokens + 该值` | 实测 23–38x 的超支场景不再发生 |
+| 结算超支单独记账 | 新增 `spend_logs.reserved_micros`；`cost - reserved` 即超支 | 每行可审计 |
+| 超支告警 | `mini_gw_budget_overshoots_total` / `..._micros_total` + `budget.overshoot` 日志 | 可见 |
+| API 暴露 | `GET /v1/requests/{id}` 返回 `reserved_micros`；`GET /v1/usage` 返回 `overshoot_micros` | 工作台可展示 |
+
+**保留的已知边界**：预扣是保守估计而非硬上限。若某次推理远超 `reasoning_reserve_tokens`，结算仍可能超出预留额——此时会记入超支指标与账本，不会被静默吞掉。
+
+### P1 修复
+
+| ID | 修复 |
+| --- | --- |
+| P1-4 | 流式中途异常时下发 OpenAI 形状的 error 帧（不再静默截断），且不补 `[DONE]`（`[DONE]` 只表示成功） |
+| P1-5 | 未知路径/方法返回 OpenAI 错误体：新增 `ErrorCode.not_found`，`StarletteHTTPException` 统一处理 |
+| P1-6 | `messages` 非空校验（`min_length=1`）；`max_tokens` 上限 200000 |
+| P1-7 | 同部署 5xx 重试改为**默认关闭**（`retry_upstream_status=false`），跨部署 fallback 仍生效；新增 `Idempotency-Key` 透传 |
+
+### P2 修复
+
+| ID | 修复 |
+| --- | --- |
+| P2-8 | `/v1/models` 的 `created` 改为进程启动时间 |
+| P2-10 | `allow_loopback_upstream` 改为显式开关（默认 false）；SSRF 校验接入 `scripts/add_provider.py` |
+| P2-14 | 工作台 Key 从 `localStorage` 改为 `sessionStorage` |
+| P2-16 | 删除无调用点的 `estimate_reserve_micros` 及其测试 |
+
+### 修复过程中自己引入并修掉的两个问题
+
+1. **轮换 master key 导致所有凭证 `InvalidTag`**：`crypto` 用 `encryption_key or master_key` 派生密钥，密文不含 key id。已把 `MINI_GW_ENCRYPTION_KEY` 与 master key 解耦，并从 `.env` 里的厂商 key 重新加密了 4 条凭证。
+2. **`Get-Random -Count 44` 超过字符池大小返回空串**，导致 `MINI_GW_ENCRYPTION_KEY=` 被写成空值。已改为逐字符取样，并加启动校验（`encryption_key` 非空时长度 ≥16）。
+
+### 回归
+
+```
+267 tests passed · mypy 0 error · ruff 全过
+评测 B 组 9/9（流式）· E 组 8/8（故障容错）
+```
