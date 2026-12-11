@@ -136,7 +136,9 @@ def parse_retry_after(raw: str | None) -> float | None:
 
 
 class GatewayError(Exception):
-    __slots__ = ("attempts", "code", "message", "status")
+    # `deployment` carries the last deployment that was tried, so a failed request can still be
+    # attributed to a vendor in the ledger instead of landing as an anonymous null.
+    __slots__ = ("attempts", "code", "deployment", "message", "status")
 
     def __init__(self, code: ErrorCode, message: str, status: int | None = None, attempts: int = 0) -> None:
         super().__init__(message)
@@ -144,6 +146,7 @@ class GatewayError(Exception):
         self.message = message
         self.status = status
         self.attempts = attempts
+        self.deployment: object | None = None
 
     @property
     def http_status(self) -> int:

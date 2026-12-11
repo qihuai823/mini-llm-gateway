@@ -1,5 +1,5 @@
 {
-  "ran_at": "2026-12-11T12:52:55.380271+00:00",
+  "ran_at": "2026-12-11T13:01:50.424508+00:00",
   "phase": "E",
   "results": [
     {
@@ -17,13 +17,13 @@
     {
       "case": "E5",
       "ok": true,
-      "detail": "statuses=[(502, 'upstream_error'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment')]",
+      "detail": "statuses=[(502, 'upstream_error'), (502, 'upstream_error'), (502, 'upstream_error'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment')]",
       "observed": {}
     },
     {
       "case": "E5-reset",
       "ok": true,
-      "detail": "cleared 4 breaker(s) so later cases start clean",
+      "detail": "cleared 38 breaker(s) so later cases start clean",
       "observed": {}
     },
     {
@@ -47,7 +47,7 @@
     {
       "case": "E4",
       "ok": true,
-      "detail": "status=504 code=upstream_timeout elapsed=2040ms (blackhole socket, ttfb=2s)",
+      "detail": "status=504 code=upstream_timeout elapsed=2052ms (blackhole socket, ttfb=2s)",
       "observed": {}
     }
   ]

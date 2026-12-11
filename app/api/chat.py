@@ -171,6 +171,8 @@ async def chat_completions(request: Request) -> Response:
             principal,
             status="failed",
             alias=body.model,
+            # Without the row, a failed request cannot be attributed to a vendor at all.
+            row=getattr(exc, "deployment", None),
             stream=body.stream,
             attempts=exc.attempts,
             http_status=exc.http_status,

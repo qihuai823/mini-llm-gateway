@@ -48,6 +48,7 @@ async def run_with_fallback[T](
         try:
             result = await operation(row)
         except GatewayError as exc:
+            exc.deployment = row
             if exc.code not in FALLBACK_CODES:
                 raise
             metrics.upstream_failures.labels(provider=row.provider).inc()

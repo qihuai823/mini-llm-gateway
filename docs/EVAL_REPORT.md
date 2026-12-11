@@ -102,11 +102,23 @@ EXP4 c=1/5/10/20/50，每档 20 请求：ok=20 ledger=20 errors=0
 
 ---
 
-## 4. 仍未解决
+## 4. 评测后发现并修复的第三个缺陷
 
-| ID | 问题 | 影响 |
-| --- | --- | --- |
-| **G12** | 失败账本行的 `provider` 为 NULL | 无法统计"哪家厂商失败率更高"；多厂商场景下归因缺失 |
+### 4.1 失败账本行无法归因到厂商（G12）
+
+**现象**：失败的请求写账本时 `provider` 为 NULL，即使当时已经知道是哪个部署在失败。
+
+**根因**：`run_with_fallback` 抛出的 `GatewayError` 只带 `attempts`，不带部署行；`chat.py` 的错误分支因此无法写入 provider。
+
+**修复**：`GatewayError` 增加 `deployment` 槽位，dispatch 在每次失败时填入当前尝试的部署，错误分支写账本时透传。
+
+**修复后**：
+
+```
+{'provider': 'dashscope', 'upstream_model': 'qwen3.8-flash', 'error_code': 'upstream_error', 'status': 'failed'}
+```
+
+`no_healthy_deployment` 仍是 NULL —— 这时一个上游都没调用，无法归因，属正确行为。
 
 ---
 
