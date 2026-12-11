@@ -240,6 +240,7 @@ async def main() -> int:
     parser.add_argument("--tasks", type=int, default=len(TASKS))
     parser.add_argument("--alias", default="chat-qwen-direct")
     parser.add_argument("--gateway", default="http://127.0.0.1:8080")
+    parser.add_argument("--repeat", type=int, default=1, help="run the whole suite N times and average")
     args = parser.parse_args()
 
     env = load_env()
@@ -254,43 +255,73 @@ async def main() -> int:
     di = {"url": f"{vendor_base}/chat/completions", "headers": {"Authorization": f"Bearer {vendor_key}"}}
     gw = {"url": f"{args.gateway}/v1/chat/completions", "headers": {"Authorization": f"Bearer {gateway_key()}"}}
 
-    rows: list[dict[str, Any]] = []
+    runs: list[dict[str, float]] = []
     async with httpx.AsyncClient(timeout=180) as client:
-        for task in tasks:
-            direct = await run_task(client, model=vendor_model, prompt=task["prompt"], **di)
-            via = await run_task(client, model=args.alias, prompt=task["prompt"], **gw)
-            rows.append({"id": task["id"], "expect": task["expect"], "direct": direct, "gateway": via})
-            print(
-                f"{task['id']:10} direct={'PASS' if passed(direct, task['expect']) else 'FAIL'}"
-                f"  gateway={'PASS' if passed(via, task['expect']) else 'FAIL'}"
-                f"  tools={direct.get('tool_calls')}/{via.get('tool_calls')}"
-                f"  tokens={direct.get('in', 0) + direct.get('out', 0)}/{via.get('in', 0) + via.get('out', 0)}"
+        for round_index in range(args.repeat):
+            if args.repeat > 1:
+                print(f"\n--- round {round_index + 1}/{args.repeat} ---")
+            rows: list[dict[str, Any]] = []
+            for task in tasks:
+                direct = await run_task(client, model=vendor_model, prompt=task["prompt"], **di)
+                via = await run_task(client, model=args.alias, prompt=task["prompt"], **gw)
+                rows.append({"id": task["id"], "expect": task["expect"], "direct": direct, "gateway": via})
+                print(
+                    f"{task['id']:10} direct={'PASS' if passed(direct, task['expect']) else 'FAIL'}"
+                    f"  gateway={'PASS' if passed(via, task['expect']) else 'FAIL'}"
+                    f"  tools={direct.get('tool_calls')}/{via.get('tool_calls')}"
+                    f"  tokens={direct.get('in', 0) + direct.get('out', 0)}"
+                    f"/{via.get('in', 0) + via.get('out', 0)}"
+                )
+
+            all_ids = [rid for row in rows for rid in row["gateway"].get("request_ids", [])]
+            cost, currency = await ledger_cost(all_ids)
+            runs.append(
+                {
+                    "direct_pass": sum(1 for row in rows if passed(row["direct"], row["expect"])),
+                    "gateway_pass": sum(1 for row in rows if passed(row["gateway"], row["expect"])),
+                    "direct_tokens": sum(row["direct"].get("in", 0) + row["direct"].get("out", 0) for row in rows),
+                    "gateway_tokens": sum(row["gateway"].get("in", 0) + row["gateway"].get("out", 0) for row in rows),
+                    "direct_tools": sum(row["direct"].get("tool_calls", 0) for row in rows),
+                    "gateway_tools": sum(row["gateway"].get("tool_calls", 0) for row in rows),
+                    "direct_p50": statistics.median([row["direct"]["ms"] for row in rows]),
+                    "gateway_p50": statistics.median([row["gateway"]["ms"] for row in rows]),
+                    "cost": cost,
+                }
             )
 
-    direct_pass = sum(1 for row in rows if passed(row["direct"], row["expect"]))
-    gateway_pass = sum(1 for row in rows if passed(row["gateway"], row["expect"]))
-    direct_tokens = sum(row["direct"].get("in", 0) + row["direct"].get("out", 0) for row in rows)
-    gateway_tokens = sum(row["gateway"].get("in", 0) + row["gateway"].get("out", 0) for row in rows)
-    direct_tools = sum(row["direct"].get("tool_calls", 0) for row in rows)
-    gateway_tools = sum(row["gateway"].get("tool_calls", 0) for row in rows)
-    direct_ms = [row["direct"]["ms"] for row in rows]
-    gateway_ms = [row["gateway"]["ms"] for row in rows]
-    all_ids = [rid for row in rows for rid in row["gateway"].get("request_ids", [])]
-    cost, currency = await ledger_cost(all_ids)
+    def mean(key: str) -> float:
+        return sum(run[key] for run in runs) / len(runs)
 
-    deviation = (gateway_tokens - direct_tokens) / direct_tokens * 100 if direct_tokens else 0.0
+    deviations = [
+        (run["gateway_tokens"] - run["direct_tokens"]) / run["direct_tokens"] * 100
+        for run in runs
+        if run["direct_tokens"]
+    ]
 
-    print("\n" + "=" * 66)
+    print("\n" + "=" * 70)
+    if len(runs) > 1:
+        print("per-run:")
+        for index, run in enumerate(runs, start=1):
+            print(
+                f"  run {index}: success {int(run['direct_pass'])}/{int(run['gateway_pass'])}"
+                f"  tokens {int(run['direct_tokens'])}/{int(run['gateway_tokens'])}"
+                f"  tools {int(run['direct_tools'])}/{int(run['gateway_tools'])}"
+                f"  p50 {run['direct_p50']:.0f}/{run['gateway_p50']:.0f} ms"
+            )
+        print()
     print(f"{'':22}{'direct':>12}{'gateway':>12}")
-    print(f"{'task success':22}{f'{direct_pass}/{len(rows)}':>12}{f'{gateway_pass}/{len(rows)}':>12}")
-    print(f"{'total tokens':22}{direct_tokens:>12}{gateway_tokens:>12}")
-    print(f"{'tool calls':22}{direct_tools:>12}{gateway_tools:>12}")
-    print(f"{'latency p50 (ms)':22}{statistics.median(direct_ms):>12.0f}{statistics.median(gateway_ms):>12.0f}")
-    print("=" * 66)
-    print(f"token deviation   {deviation:+.1f}%")
-    print(f"success delta     {gateway_pass - direct_pass:+d} task(s)")
-    print(f"ledger cost       {cost} {currency}")
-    return 0 if gateway_pass >= direct_pass else 1
+    print(f"{'task success (mean)':22}{mean('direct_pass'):>12.2f}{mean('gateway_pass'):>12.2f}")
+    print(f"{'total tokens (mean)':22}{mean('direct_tokens'):>12.0f}{mean('gateway_tokens'):>12.0f}")
+    print(f"{'tool calls (mean)':22}{mean('direct_tools'):>12.1f}{mean('gateway_tools'):>12.1f}")
+    print(f"{'latency p50 (mean)':22}{mean('direct_p50'):>12.0f}{mean('gateway_p50'):>12.0f}")
+    print("=" * 70)
+    print(
+        f"token deviation   {statistics.mean(deviations):+.1f}% (runs: "
+        f"{', '.join(f'{value:+.1f}%' for value in deviations)})"
+    )
+    print(f"success delta     {mean('gateway_pass') - mean('direct_pass'):+.2f} task(s) per run")
+    print(f"ledger cost       {sum(run['cost'] for run in runs):.0f} CNY over {len(runs)} run(s)")
+    return 0 if mean("gateway_pass") >= mean("direct_pass") else 1
 
 
 if __name__ == "__main__":

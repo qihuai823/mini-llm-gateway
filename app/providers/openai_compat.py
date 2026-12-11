@@ -29,7 +29,8 @@ class OpenAICompatibleAdapter:
             "stream": request.stream,
         }
         if request.stream:
-            body["stream_options"] = {"include_usage": True}
+            # The gateway needs usage to bill correctly, so include_usage wins over a client value.
+            body["stream_options"] = {**(request.stream_options or {}), "include_usage": True}
         if request.max_tokens is not None:
             body["max_tokens"] = request.max_tokens
         if request.temperature is not None:
@@ -42,6 +43,26 @@ class OpenAICompatibleAdapter:
             body["tools"] = [dict(tool) for tool in request.tools]
         if request.tool_choice is not None:
             body["tool_choice"] = request.tool_choice
+        # Everything below used to be dropped silently (gap G4), which changed model behaviour with
+        # no error at all. Forward when present; absence means "let the vendor default apply".
+        if request.n is not None:
+            body["n"] = request.n
+        if request.seed is not None:
+            body["seed"] = request.seed
+        if request.response_format is not None:
+            body["response_format"] = dict(request.response_format)
+        if request.presence_penalty is not None:
+            body["presence_penalty"] = request.presence_penalty
+        if request.frequency_penalty is not None:
+            body["frequency_penalty"] = request.frequency_penalty
+        if request.logprobs is not None:
+            body["logprobs"] = request.logprobs
+        if request.top_logprobs is not None:
+            body["top_logprobs"] = request.top_logprobs
+        if request.parallel_tool_calls is not None:
+            body["parallel_tool_calls"] = request.parallel_tool_calls
+        if request.user is not None:
+            body["user"] = request.user
 
         headers = {"Content-Type": "application/json"}
         # An empty Bearer token is not the same as no credential: omit the header entirely.

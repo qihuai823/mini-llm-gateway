@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import Settings
 from app.errors import ErrorCode, GatewayError
+from app.observability import log_event
 from app.providers.base import ChatRequest
 
 
@@ -19,6 +20,8 @@ class Message(BaseModel):
 
 
 class ChatCompletionBody(BaseModel):
+    # `ignore` keeps us tolerant of vendor-specific extras, but every dropped key is now logged so
+    # a silently changed model behaviour cannot go unnoticed (gap G4).
     model_config = ConfigDict(extra="ignore")
 
     model: str
@@ -31,6 +34,15 @@ class ChatCompletionBody(BaseModel):
     user: str | None = None
     tools: list[dict[str, Any]] | None = None
     tool_choice: str | dict[str, Any] | None = None
+    n: int | None = Field(default=None, ge=1, le=128)
+    seed: int | None = None
+    response_format: dict[str, Any] | None = None
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    frequency_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    logprobs: bool | None = None
+    top_logprobs: int | None = Field(default=None, ge=0, le=20)
+    parallel_tool_calls: bool | None = None
+    stream_options: dict[str, Any] | None = None
 
 
 async def read_json(request: Request, settings: Settings) -> dict[str, Any]:
@@ -46,7 +58,16 @@ async def read_json(request: Request, settings: Settings) -> dict[str, Any]:
     return payload
 
 
+def known_field_names() -> frozenset[str]:
+    return frozenset(ChatCompletionBody.model_fields)
+
+
 def parse_body(payload: dict[str, Any]) -> ChatCompletionBody:
+    dropped = sorted(set(payload) - known_field_names())
+    if dropped:
+        # Not an error: OpenAI clients send plenty of extras. But it must be observable, because a
+        # dropped `response_format` or `seed` silently changes what the model does.
+        log_event("request.fields_dropped", fields=dropped)
     try:
         return ChatCompletionBody.model_validate(payload)
     except ValidationError as exc:
@@ -71,4 +92,14 @@ def to_chat_request(body: ChatCompletionBody) -> ChatRequest:
         stop=stop,
         tools=tuple(body.tools) if body.tools else None,
         tool_choice=body.tool_choice,
+        n=body.n,
+        seed=body.seed,
+        response_format=body.response_format,
+        presence_penalty=body.presence_penalty,
+        frequency_penalty=body.frequency_penalty,
+        logprobs=body.logprobs,
+        top_logprobs=body.top_logprobs,
+        parallel_tool_calls=body.parallel_tool_calls,
+        user=body.user,
+        stream_options=body.stream_options,
     )

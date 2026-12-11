@@ -16,6 +16,18 @@ class ChatRequest:
     stop: tuple[str, ...] | None = None
     tools: tuple[Mapping[str, Any], ...] | None = None
     tool_choice: str | Mapping[str, Any] | None = None
+    # Fields a client may legitimately send. Every one of them used to be dropped silently, which
+    # changed model behaviour without any error; see docs/STREAM_AUDIT.md gap G4.
+    n: int | None = None
+    seed: int | None = None
+    response_format: Mapping[str, Any] | None = None
+    presence_penalty: float | None = None
+    frequency_penalty: float | None = None
+    logprobs: bool | None = None
+    top_logprobs: int | None = None
+    parallel_tool_calls: bool | None = None
+    user: str | None = None
+    stream_options: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)

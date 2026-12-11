@@ -70,16 +70,17 @@ async def stream_response(
             raise error
         return upstream
 
-    upstream, row, _attempts = await run_with_fallback(settings, sequence, open_attempt)
+    upstream, row, attempts = await run_with_fallback(settings, sequence, open_attempt)
     if priced_row is None or (row.provider, row.upstream_model) != (priced_row.provider, priced_row.upstream_model):
         price = await price_for(settings, row.provider, row.upstream_model) or price
 
     adapter = get_adapter(row.provider)
     state = StreamState()
+    total_s = timeouts_for(row.timeouts, settings).total_s
 
     async def generate() -> AsyncIterator[bytes]:
         try:
-            async for chunk in relay(upstream.chunks, request, started, state):
+            async for chunk in relay(upstream.chunks, request, started, state, total_s):
                 yield chunk
         finally:
             await _finish(
@@ -95,6 +96,7 @@ async def stream_response(
                 started,
                 reservation,
                 started_at,
+                attempts,
             )
 
     return StreamingResponse(
@@ -117,6 +119,7 @@ async def _finish(
     started: float,
     reservation: Reservation | None,
     started_at: datetime | None = None,
+    attempts: int = 1,
 ) -> None:
     try:
         await upstream.close()
@@ -127,16 +130,24 @@ async def _finish(
         metrics.stream_cancellations.inc()
 
     usage = (
-        adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
+        adapter.normalize_usage(state.usage)
+        if state.usage is not None
+        else estimated_usage(chat_request, state.billable_text)
     )
+    if state.timed_out:
+        status = "timeout"
+    elif state.aborted:
+        status = "cancelled"
+    else:
+        status = "success"
     cost_micros = await record_quietly(
         request_id,
         principal,
-        status="cancelled" if state.aborted else "success",
+        status=status,
         alias=body.model,
         row=row,
         stream=True,
-        attempts=1,
+        attempts=attempts,
         http_status=200,
         usage=usage,
         price=price,
