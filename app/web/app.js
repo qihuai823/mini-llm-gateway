@@ -158,8 +158,12 @@ async function send() {
     }
     setMeta(pairs);
   } catch (err) {
-    output.textContent = String(err);
-    setMeta([["状态", chip("客户端异常", "bad")]]);
+    // A TypeError from fetch means the request never reached the gateway at all.
+    const unreachable = err instanceof TypeError;
+    output.textContent = unreachable
+      ? "连不上网关。\n\n请确认 uvicorn 还在运行：\n  python -m uvicorn app.main:app --port 8080\n\n（这个报错来自浏览器，不是网关返回的）"
+      : String(err);
+    setMeta([["状态", chip(unreachable ? "网关不可达" : "客户端异常", "bad")]]);
   } finally {
     $("send").disabled = false;
   }
