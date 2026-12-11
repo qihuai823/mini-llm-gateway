@@ -19,7 +19,9 @@ from app.middleware import RequestContextMiddleware
 from app.observability import configure_logging, log_event, request_id_var
 from app.quota.budget import sweep_expired_tickets, utc_now
 from app.redis_client import get_redis
-from app.store import db
+from app.services import provider_audit
+from app.store import db, repos
+from app.store.db import get_sessionmaker
 
 
 def build_http_client(settings: Settings) -> httpx.AsyncClient:
@@ -38,13 +40,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
     app.state.http = build_http_client(settings)
     sweeper = asyncio.create_task(_sweep_reservations(settings))
+    auditor = asyncio.create_task(_audit_providers(settings))
     try:
         yield
     finally:
         sweeper.cancel()
+        auditor.cancel()
         await app.state.http.aclose()
         await redis.close()
         await db.dispose()
+
+
+async def _audit_providers(settings: Settings) -> None:
+    """Runs once at startup: a mislabelled vendor must not stay silent."""
+    try:
+        async with get_sessionmaker(settings)() as session:
+            rows = await repos.provider_labels(session)
+    except Exception as exc:  # noqa: BLE001  # an audit must never block startup
+        log_event("provider.audit_skipped", error=str(exc)[:200])
+        return
+
+    labels = [provider_audit.CredentialLabel(provider=provider, base_url=base_url) for provider, base_url in rows]
+    for warning in provider_audit.audit(labels):
+        log_event("provider.audit_warning", kind=warning.kind, detail=warning.detail)
 
 
 async def _sweep_reservations(settings: Settings) -> None:

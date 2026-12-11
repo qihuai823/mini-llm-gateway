@@ -182,3 +182,10 @@ async def list_visible_aliases(session: AsyncSession, *, team_id: int, org_id: i
         .order_by(ModelAlias.alias)
     )
     return [row[0] for row in (await session.execute(statement)).all()]
+
+
+async def provider_labels(session: AsyncSession) -> list[tuple[str, str]]:
+    """Distinct (provider, base_url) pairs, for the startup audit."""
+    statement = select(ProviderCredential.provider, ProviderCredential.base_url).distinct()
+    rows = (await session.execute(statement)).all()
+    return [(row[0], row[1]) for row in rows]
