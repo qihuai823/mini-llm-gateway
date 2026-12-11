@@ -80,13 +80,19 @@ python -c "import asyncio,json,httpx; print('见下方 python 片段')"
 
 ```python
 import asyncio, json, httpx
+
+
 async def m():
-    key = json.load(open('.dev-keys.json'))['platform-prod']
+    key = json.load(open(".dev-keys.json"))["platform-prod"]
     async with httpx.AsyncClient(timeout=120) as c:
-        r = await c.post('http://127.0.0.1:8080/v1/chat/completions',
-            headers={'Authorization': 'Bearer ' + key},
-            json={'model': 'chat-fast', 'messages': [{'role': 'user', 'content': 'hi'}], 'max_tokens': 8})
-        print('requested=chat-fast  response.model=', r.json()['model'])
+        r = await c.post(
+            "http://127.0.0.1:8080/v1/chat/completions",
+            headers={"Authorization": "Bearer " + key},
+            json={"model": "chat-fast", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8},
+        )
+        print("requested=chat-fast  response.model=", r.json()["model"])
+
+
 asyncio.run(m())
 # 实测输出：requested=chat-fast  response.model= deepseek-flash
 ```
@@ -376,8 +382,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" http://127.0.0.1:8080/ui/                
 
 ```python
 # app/config.py:51
-def allow_loopback_upstream(self) -> bool:
-    ...  # encryption_key 为空时为 True
+def allow_loopback_upstream(self) -> bool: ...  # encryption_key 为空时为 True
 ```
 
 配合"任意 OpenAI 兼容厂商"的能力，管理员可把上游指向 `http://127.0.0.1:6379` 等内部服务。**需要管理员权限才能利用**，风险等级中低，但默认开放不是好默认。
