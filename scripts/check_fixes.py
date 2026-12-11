@@ -55,8 +55,12 @@ async def main() -> None:
         two = await client.post(
             f"{GATEWAY}/v1/chat/completions",
             headers=headers,
-            json={"model": "chat-qwen-direct", "messages": [{"role": "user", "content": "说一个字"}], "n": 2,
-                  "max_tokens": 16},
+            json={
+                "model": "chat-qwen-direct",
+                "messages": [{"role": "user", "content": "说一个字"}],
+                "n": 2,
+                "max_tokens": 16,
+            },
         )
         print(f"HTTP {two.status_code} code={two.json().get('error', {}).get('code')}")
         print("ledger:", await last_ledger())

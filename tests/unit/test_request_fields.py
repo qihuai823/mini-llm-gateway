@@ -86,7 +86,5 @@ def test_schema_accepts_the_full_field_set() -> None:
 
 def test_unknown_fields_are_still_tolerated() -> None:
     """Tolerance is kept; the point of the fix is that dropping is now observable, not fatal."""
-    parsed = parse_body(
-        {"model": "chat-qwen", "messages": [{"role": "user", "content": "hi"}], "service_tier": "auto"}
-    )
+    parsed = parse_body({"model": "chat-qwen", "messages": [{"role": "user", "content": "hi"}], "service_tier": "auto"})
     assert parsed.model == "chat-qwen"

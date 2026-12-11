@@ -102,15 +102,15 @@ if request.stream:
 
 ```python
 # app/stream/relay.py:25-42
-if payload == DONE_MARKER:          # [DONE] → finished=True，不解析
+if payload == DONE_MARKER:  # [DONE] → finished=True，不解析
     state.finished = True
     return
-event = json.loads(payload)         # 非 JSON 帧直接忽略
+event = json.loads(payload)  # 非 JSON 帧直接忽略
 if isinstance(event.get("usage"), dict):
-    state.usage = event["usage"]    # ← 在 choices 判断之前，所以 choices=[] 的 usage 帧也能收
+    state.usage = event["usage"]  # ← 在 choices 判断之前，所以 choices=[] 的 usage 帧也能收
 choices = event.get("choices")
 if not isinstance(choices, list) or not choices:
-    return                          # ← 空 choices 不会崩，也不会误当内容
+    return  # ← 空 choices 不会崩，也不会误当内容
 ```
 
 关键点：**usage 的提取发生在"空 choices 提前 return"之前**，这正是 OpenAI 流式协议里最后一帧的形态（`choices: []` + `usage: {...}`）。这个顺序是对的。
@@ -127,9 +127,9 @@ async for text in chunks:
     if await request.is_disconnected():
         state.aborted = True
         return
-    for payload in parser.feed(text):     # 仅用于旁路解析
+    for payload in parser.feed(text):  # 仅用于旁路解析
         ...
-    yield text.encode("utf-8")            # 原始文本直接下发
+    yield text.encode("utf-8")  # 原始文本直接下发
 ```
 
 `SseParser`（`app/stream/sse.py`）只负责**旁路解析**（统计事件、抽 usage、拼文本），不参与转发。所以帧边界、注释行、CRLF 都不会被网关改变。
@@ -148,10 +148,7 @@ async for text in chunks:
 
 ```python
 # app/api/chat_stream.py:129-131
-usage = (
-    adapter.normalize_usage(state.usage) if state.usage is not None
-    else estimated_usage(chat_request, state.text)
-)
+usage = adapter.normalize_usage(state.usage) if state.usage is not None else estimated_usage(chat_request, state.text)
 ```
 
 **没有 usage 时不是 0，是估算**，且 `usage.source == "estimated"` → 账本 `estimated=true`（`app/services/ledger_writer.py:62`）。
