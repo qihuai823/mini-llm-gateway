@@ -1,4 +1,5 @@
 // Zero-build workbench: no bundler, no framework. Everything here is a browser primitive.
+import { escapeHtml, renderMarkdown, renderRowsTable } from "./markdown.js";
 const $ = (id) => document.getElementById(id);
 const KEY_STORE = "mini_gw_key"; // session-only: a key left in localStorage outlives the tab
 const MAX_TURNS = 4;
@@ -21,23 +22,28 @@ function clearThread() {
   currentBubble = null;
 }
 
-function addBubble(role, text) {
+function addBubble(role, text, options = {}) {
   const node = document.createElement("div");
   node.className = `msg ${role}`;
   const who = document.createElement("span");
   who.className = "who";
   who.textContent = role === "user" ? "你" : role === "assistant" ? "模型" : "工具";
   node.appendChild(who);
-  const body = document.createElement("span");
-  body.textContent = text || "";
+  const body = document.createElement("div");
+  body.className = "body";
+  if (options.html) body.innerHTML = options.html;
+  else if (role === "assistant") body.innerHTML = renderMarkdown(text || "");
+  else body.textContent = text || "";
   node.appendChild(body);
   thread.appendChild(node);
   thread.scrollTop = thread.scrollHeight;
   return body;
 }
 
+// Streaming appends raw text; re-render markdown on every flush so tables settle once complete.
 function appendToBubble(body, text) {
-  body.textContent += text;
+  body.dataset.raw = (body.dataset.raw || "") + text;
+  body.innerHTML = renderMarkdown(body.dataset.raw);
   thread.scrollTop = thread.scrollHeight;
 }
 
@@ -143,7 +149,7 @@ async function runTool(key, name, args) {
     );
   }
   if (!body.rows.length) lines.push("- 窗口内没有记录");
-  return lines.join("\n");
+  return { text: lines.join("\n"), rows: body.rows };
 }
 
 async function fetchRequestInfo(key, requestId) {
@@ -247,7 +253,7 @@ async function send() {
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         clearThread();
-        addBubble("assistant", JSON.stringify(err, null, 2));
+        addBubble("assistant", "", { html: `<pre>${escapeHtml(JSON.stringify(err, null, 2))}</pre>` });
         errorBar((err.error || {}).code || res.status, `${res.status} · ${(err.error || {}).message || ""}`);
         renderDetail([["request", requestId.slice(0, 8)]]);
         return;
@@ -338,9 +344,22 @@ async function send() {
           args = {};
         }
         const result = await runTool(key, call.function.name, args);
-        addBubble("tool", `${call.function.name}(${JSON.stringify(args)})\n${result}`);
-        messages.push({ role: "tool", tool_call_id: call.id, content: result });
-        conversation.push({ role: "tool", tool_call_id: call.id, content: result });
+        const table = renderRowsTable(result.rows || [], [
+          { label: "厂商", key: "provider" },
+          { label: "请求", key: "requests" },
+          { label: "输入", key: "input_tokens" },
+          { label: "缓存", key: "cached_tokens" },
+          { label: "输出", key: "output_tokens" },
+          { label: "费用(微元)", key: "cost_micros" },
+          { label: "币种", key: "currency" },
+        ]);
+        addBubble("tool", "", {
+          html: `<code>${escapeHtml(call.function.name)}(${escapeHtml(JSON.stringify(args))})</code>${
+            table || `<pre>${escapeHtml(result.text)}</pre>`
+          }`,
+        });
+        messages.push({ role: "tool", tool_call_id: call.id, content: result.text });
+        conversation.push({ role: "tool", tool_call_id: call.id, content: result.text });
       }
     }
     addBubble("tool", `达到 ${MAX_TURNS} 轮上限，停止。`);

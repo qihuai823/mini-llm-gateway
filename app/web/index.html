@@ -39,6 +39,20 @@
   .msg.tool { align-self: stretch; background: #10151c; border: 1px dashed var(--line);
               color: var(--muted); font: 12px ui-monospace, Menlo, monospace; max-width: 100%; }
   .msg .who { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .msg .body > *:first-child { margin-top: 0; }
+  .msg .body > *:last-child { margin-bottom: 0; }
+  .msg .body p { margin: 6px 0; }
+  .msg .body h3, .msg .body h4, .msg .body h5 { margin: 10px 0 6px; font-size: 13px; }
+  .msg .body ul, .msg .body ol { margin: 6px 0; padding-left: 20px; }
+  .msg .body li { margin: 2px 0; }
+  .msg .body code { background: #0b0f14; border: 1px solid var(--line); border-radius: 4px;
+                    padding: 1px 4px; font: 12px ui-monospace, Menlo, monospace; }
+  .msg .body pre { background: #0b0f14; border: 1px solid var(--line); border-radius: 6px;
+                   padding: 8px 10px; overflow-x: auto; font: 12px ui-monospace, Menlo, monospace; }
+  .msg .body table { border-collapse: collapse; margin: 8px 0; font-size: 12px; width: 100%; }
+  .msg .body th, .msg .body td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  .msg .body th { background: #0b0f14; color: var(--muted); font-weight: 500; }
+  .msg .body td:last-child, .msg .body th:last-child { text-align: right; }
   button.ghost { background: #1d2633; color: var(--text); border: 1px solid var(--line); }
   .status { display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
             margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
