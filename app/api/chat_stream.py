@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime
 from uuid import UUID
@@ -24,6 +25,9 @@ from app.services.ledger_writer import record_quietly
 from app.store import repos
 from app.stream.relay import StreamState, relay
 from app.usage.pricing import Price
+
+# Detached billing tasks are kept referenced until they finish; a bare create_task can be collected.
+_FINISH_TASKS: set[asyncio.Task[None]] = set()
 
 
 async def stream_response(
@@ -78,12 +82,16 @@ async def stream_response(
     state = StreamState()
     total_s = timeouts_for(row.timeouts, settings).total_s
 
-    async def generate() -> AsyncIterator[bytes]:
-        try:
-            async for chunk in relay(upstream.chunks, request, started, state, total_s):
-                yield chunk
-        finally:
-            await _finish(
+    def _spawn_finish() -> asyncio.Task[None]:
+        """Billing must survive the request task being cancelled.
+
+        When the client disconnects, Starlette cancels the response task; every `await` inside the
+        generator's finally then raises CancelledError immediately, so an inline ledger write never
+        completes and the request is billed nowhere. Running the write in its own task, and only
+        shielding the wait for it, lets it finish after the response is gone.
+        """
+        task = asyncio.create_task(
+            _finish(
                 upstream,
                 adapter,
                 state,
@@ -98,6 +106,26 @@ async def stream_response(
                 started_at,
                 attempts,
             )
+        )
+        _FINISH_TASKS.add(task)
+        task.add_done_callback(_FINISH_TASKS.discard)
+        return task
+
+    async def generate() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in relay(upstream.chunks, request, started, state, total_s):
+                yield chunk
+        except asyncio.CancelledError:
+            # Cancellation is how a client disconnect usually surfaces here.
+            state.aborted = True
+            raise
+        finally:
+            task = _spawn_finish()
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                log_event("stream.finish_detached", request_id=str(request_id))
+                raise
 
     return StreamingResponse(
         generate(),

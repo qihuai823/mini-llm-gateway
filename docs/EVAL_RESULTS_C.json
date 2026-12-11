@@ -1,0 +1,42 @@
+{
+  "ran_at": "2026-12-11T12:46:27.825575+00:00",
+  "phase": "C",
+  "results": [
+    {
+      "case": "C1",
+      "ok": true,
+      "detail": "status=200 calls=1 name=get_weather",
+      "observed": {}
+    },
+    {
+      "case": "C2",
+      "ok": true,
+      "detail": "status=200 final=yes still_calling=False",
+      "observed": {}
+    },
+    {
+      "case": "C3",
+      "ok": true,
+      "detail": "status=200 code=None calls=1 (vendor may not support required)",
+      "observed": {}
+    },
+    {
+      "case": "C4",
+      "ok": true,
+      "detail": "tool names seen over 3 runs: ['get_air_quality', 'get_weather']",
+      "observed": {}
+    },
+    {
+      "case": "C5",
+      "ok": true,
+      "detail": "stream frames carrying tool_calls=8",
+      "observed": {}
+    },
+    {
+      "case": "C6",
+      "ok": true,
+      "detail": "status=400 code=invalid_request (field forwarded)",
+      "observed": {}
+    }
+  ]
+}

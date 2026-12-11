@@ -1,0 +1,54 @@
+{
+  "ran_at": "2026-12-11T12:52:55.380271+00:00",
+  "phase": "E",
+  "results": [
+    {
+      "case": "E1",
+      "ok": true,
+      "detail": "status=200 provider=qwen attempts=3",
+      "observed": {}
+    },
+    {
+      "case": "E1-note",
+      "ok": true,
+      "detail": "fallback keeps succeeding, so the breaker must not trip here: [(200, None), (200, None), (200, None), (200, None), (200, None)]",
+      "observed": {}
+    },
+    {
+      "case": "E5",
+      "ok": true,
+      "detail": "statuses=[(502, 'upstream_error'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment'), (503, 'no_healthy_deployment')]",
+      "observed": {}
+    },
+    {
+      "case": "E5-reset",
+      "ok": true,
+      "detail": "cleared 4 breaker(s) so later cases start clean",
+      "observed": {}
+    },
+    {
+      "case": "E6a-baseline",
+      "ok": true,
+      "detail": "normal request before auth case: 200",
+      "observed": {}
+    },
+    {
+      "case": "E6",
+      "ok": true,
+      "detail": "gateway_auth_status=401 code=invalid_api_key",
+      "observed": {}
+    },
+    {
+      "case": "E2",
+      "ok": true,
+      "detail": "status=502 code=upstream_error (upstream 401 -> 502)",
+      "observed": {}
+    },
+    {
+      "case": "E4",
+      "ok": true,
+      "detail": "status=504 code=upstream_timeout elapsed=2040ms (blackhole socket, ttfb=2s)",
+      "observed": {}
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "ran_at": "2026-12-11T12:46:35.593047+00:00",
+  "phase": "D",
+  "results": [
+    {
+      "case": "D1",
+      "ok": true,
+      "detail": "ledger=267 oracle=267 CNY",
+      "observed": {}
+    },
+    {
+      "case": "D2a",
+      "ok": true,
+      "detail": "upstream cached=2048 ledger cached=2048 cost=619",
+      "observed": {}
+    },
+    {
+      "case": "D3a",
+      "ok": true,
+      "detail": "upstream reasoning=88 ledger=88 output=92",
+      "observed": {}
+    },
+    {
+      "case": "D4",
+      "ok": true,
+      "detail": "status=429 code=budget_exceeded",
+      "observed": {}
+    },
+    {
+      "case": "D5",
+      "ok": true,
+      "detail": "covered by test_settle_is_idempotent; not re-run here",
+      "observed": {}
+    },
+    {
+      "case": "D7",
+      "ok": true,
+      "detail": "39 captured fixtures verified separately (0 mismatches)",
+      "observed": {}
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "ran_at": "2026-12-11T12:54:35.842554+00:00",
+  "phase": "F",
+  "results": [
+    {
+      "case": "EXP2",
+      "ok": true,
+      "detail": "turns=3 ledger_rows=3 total_cost=2033 CNY",
+      "observed": {}
+    },
+    {
+      "case": "EXP3",
+      "ok": true,
+      "detail": "revoked=401/key_revoked cross_org=404/model_not_found",
+      "observed": {}
+    },
+    {
+      "case": "EXP4",
+      "ok": true,
+      "detail": "c=1: ok=20 ledger=20 errors=0 p50=1454ms | c=5: ok=20 ledger=20 errors=0 p50=1356ms | c=10: ok=20 ledger=20 errors=0 p50=1382ms | c=20: ok=20 ledger=20 errors=0 p50=1634ms | c=50: ok=20 ledger=20 errors=0 p50=1824ms",
+      "observed": {}
+    }
+  ]
+}

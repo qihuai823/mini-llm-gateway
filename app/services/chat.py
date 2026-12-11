@@ -56,12 +56,14 @@ async def resolve_target(
     return alias, deployments, price
 
 
-def timeouts_for(raw: dict[str, object], settings: Settings) -> Timeouts:
+def timeouts_for(raw: object, settings: Settings) -> Timeouts:
+    """A malformed `deployments.timeouts` row must not take the whole endpoint down."""
+    values: dict[str, object] = raw if isinstance(raw, dict) else {}
     return Timeouts(
-        connect_s=_seconds(raw, "connect_ms", settings.connect_timeout_ms),
-        ttfb_s=_seconds(raw, "ttfb_ms", settings.ttfb_timeout_ms),
-        idle_s=_seconds(raw, "idle_ms", settings.idle_timeout_ms),
-        total_s=_seconds(raw, "total_ms", settings.total_timeout_ms),
+        connect_s=_seconds(values, "connect_ms", settings.connect_timeout_ms),
+        ttfb_s=_seconds(values, "ttfb_ms", settings.ttfb_timeout_ms),
+        idle_s=_seconds(values, "idle_ms", settings.idle_timeout_ms),
+        total_s=_seconds(values, "total_ms", settings.total_timeout_ms),
     )
 
 

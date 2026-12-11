@@ -1,0 +1,42 @@
+{
+  "ran_at": "2026-12-11T12:46:11.326440+00:00",
+  "phase": "A",
+  "results": [
+    {
+      "case": "A1",
+      "ok": true,
+      "detail": "status=200 content=True usage=True ledger_provider=dashscope",
+      "observed": {}
+    },
+    {
+      "case": "A2",
+      "ok": true,
+      "detail": "status=404 code=model_not_found",
+      "observed": {}
+    },
+    {
+      "case": "A3",
+      "ok": true,
+      "detail": "status=403 code=model_not_allowed",
+      "observed": {}
+    },
+    {
+      "case": "A4",
+      "ok": true,
+      "detail": "status=200 models=['chat-broken', 'chat-fail', 'chat-fast', 'chat-local', 'chat-mock', 'chat-qwen-direct']",
+      "observed": {}
+    },
+    {
+      "case": "A5",
+      "ok": true,
+      "detail": "status=200 provider=deepseek attempts=1",
+      "observed": {}
+    },
+    {
+      "case": "A6",
+      "ok": true,
+      "detail": "status=404 code=model_not_found",
+      "observed": {}
+    }
+  ]
+}
