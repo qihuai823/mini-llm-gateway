@@ -73,14 +73,71 @@ turn 2 -> HTTP 200, request 851041bbf96c
 
 ---
 
+## 3.4 多步 Agent 任务：预算在多轮中途生效
+
+`examples/agent_task.py` 跑一个真正的多步任务：比较上海、北京、成都三地的天气和空气质量，推荐最适合出行的城市。两个工具、六个查询、两轮模型调用，全部经网关。
+
+**正常跑：**
+
+```
+turn 1: 200  prompt=374 completion=235 reasoning=45
+  工具 get_weather({'city': '上海'}) -> 22C 小雨
+  工具 get_air_quality({'city': '上海'}) -> 良（AQI 62）
+  工具 get_weather({'city': '北京'}) -> 18C 晴
+  ...
+turn 2: 200  prompt=695 completion=348 reasoning=182
+最终回答：
+**推荐今天最适合出行的城市：成都。**
+
+账本（这次任务产生的每一行）：
+  d9a566f4 deepseek deepseek-flash attempts=1 success in=374 cached=128 out=235 reasoning=45 cost=357 USD
+  06526afe deepseek deepseek-flash attempts=1 success in=695 cached=512 out=348 reasoning=182 cost=476 USD
+
+合计：{'USD': 833}
+轮数：2  工具调用：6  降级：False
+```
+
+两个细节值得注意：
+
+- 第二轮 **512 个 token 命中缓存**——第一轮的工具结果被厂商的 prompt cache 复用，网关如实记录了 `cached_tokens` 并按缓存价计费。
+- 每一轮都有独立的 request id 和账本行，Agent 的成本可以按轮拆开看。
+
+**预算演示（`--budget-demo`）：**
+
+第一轮跑完后把预算收紧到"已花 + 20 微元"，第二轮直接被拦：
+
+```
+turn 1: 200 ... （6 次工具调用）
+  -> 预算收紧到 359 微元（本轮已花 339），下一轮应被拦截
+turn 2: HTTP 429 budget_exceeded
+  -> 预算/限流拦截，Agent 必须降级作答
+
+降级回答：
+由于预算限制，本次无法完成全部查询。根据已完成的部分：北京天气晴朗但空气质量轻度污染；
+上海小雨；成都...
+
+账本：
+  5737a8fd deepseek deepseek-flash attempts=1 success in=374 cached=128 out=220 reasoning=22 cost=339 USD
+  411d257f -        -               attempts=0 rejected in=0 cached=0 out=0 reasoning=0 cost=0 CNY budget_exceeded
+
+合计：{'USD': 339, 'CNY': 0}
+轮数：2  工具调用：6  降级：True
+```
+
+这是 Agent 场景里最容易被忽略的一点：**预算是硬约束，会在任务中途生效**。Agent 必须能拿着已完成的部分给出降级答案，而不是抛异常给用户。被拒的那一行账本 `provider` 为空、`cost=0`，如实记录了"这次没有产生上游成本"。
+
+---
+
 ## 4. 这个演示证明了什么
 
 | 结论 | 证据 |
 | --- | --- |
 | Agent 的工具调用能穿过网关 | 第 3.1 节：模型返回 `tool_calls`，回传 `role: tool` 后模型给出答案 |
-| 多轮对话的 usage 被逐轮记账 | 两轮各有 request id，第二轮含缓存命中字段 |
+| 多轮任务里每一轮都被单独计价 | 第 3.4 节：两轮各有 request id、账本行和金额 |
+| 缓存命中被正确计价 | 第二轮 512 个 token 命中缓存，按缓存单价算 |
 | 故障不会静默变成超时 | 断路器 3 次失败后返回 503 |
-| 预算在调用前生效 | 第 4 次请求 429，且没有打上游 |
+| 预算是硬约束，会在任务中途生效 | 第 3.4 节：收紧后第二轮 429，Agent 降级作答 |
+| 被拒绝的请求不产生成本 | 被拒行 `cost=0`、`provider` 为空 |
 
 ## 5. 这个演示暴露的问题（已修）
 

@@ -123,6 +123,9 @@ app/store/      ORM 与仓储
 
 故障切换：主部署 500、备部署正常的别名，请求返回 200，账本记录的是备部署的 `upstream_model`，`attempts=2`。
 
+| 多步 Agent 任务（含预算降级） | `python examples/agent_task.py --budget-demo` |
+| 长稳测试 | `python scripts/soak.py --duration 420 --rate 4` |
+
 ## 已知限制
 
 - **客户端断开不省钱**：实测取消后上游仍在计费（余额 5.06 → 5.02）。取消只释放连接，真正的成本控制靠预算与 `max_tokens`。
