@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -49,3 +50,37 @@ async def sum_cost_since(
     else:
         raise ValueError("a tenant scope is required")
     return int((await session.execute(statement)).scalar_one())
+
+
+async def find_spend_log(session: AsyncSession, request_id: str, *, team_id: int) -> dict[str, Any] | None:
+    """One ledger row, scoped to the caller's team. Returns None when it is not theirs."""
+    try:
+        parsed = UUID(request_id)
+    except ValueError:
+        return None
+
+    statement = select(SpendLog).where(SpendLog.request_id == parsed, SpendLog.team_id == team_id)
+    row = (await session.execute(statement)).scalars().first()
+    if row is None:
+        return None
+    return {
+        "request_id": row.request_id,
+        "alias": row.alias,
+        "provider": row.provider,
+        "upstream_model": row.upstream_model,
+        "status": row.status,
+        "http_status": row.http_status,
+        "error_code": row.error_code,
+        "stream": row.stream,
+        "attempts": row.attempts,
+        "input_tokens": row.input_tokens,
+        "cached_tokens": row.cached_tokens,
+        "output_tokens": row.output_tokens,
+        "reasoning_tokens": row.reasoning_tokens,
+        "cost_micros": row.cost_micros,
+        "currency": row.currency,
+        "estimated": row.estimated,
+        "incomplete": row.incomplete,
+        "ttft_ms": row.ttft_ms,
+        "latency_ms": row.latency_ms,
+    }

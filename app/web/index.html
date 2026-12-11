@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mini LLM Gateway · Playground</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #232b36; --text: #e6edf3;
+    --muted: #8b96a5; --accent: #4c9aff; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.6 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .tag { font-size: 12px; color: var(--muted); }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, textarea {
+    width: 100%; background: #0b0f14; color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit;
+  }
+  textarea { min-height: 90px; resize: vertical; }
+  button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+           background: var(--accent); color: #06101f; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .out { min-height: 320px; white-space: pre-wrap; word-break: break-word;
+         background: #0b0f14; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px;
+          margin-top: 12px; font-size: 13px; }
+  .meta div span:first-child { color: var(--muted); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+          border: 1px solid var(--line); }
+  .ok { color: var(--ok); border-color: var(--ok); }
+  .warn { color: var(--warn); border-color: var(--warn); }
+  .bad { color: var(--bad); border-color: var(--bad); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .scenarios button { margin: 6px 6px 0 0; width: auto; padding: 6px 10px; font-size: 12px;
+                      background: #1d2633; color: var(--text); border: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mini LLM Gateway</h1>
+  <span class="tag">Playground · 真实上游 · 逐条计费</span>
+</header>
+
+<main>
+  <section class="panel">
+    <label for="key">虚拟 Key（sk-mini-…）</label>
+    <input id="key" type="password" placeholder="sk-mini-..." autocomplete="off" />
+    <div class="hint">只存在浏览器本地；页面不会把它发给除网关以外的任何地方。</div>
+
+    <label for="alias">模型别名</label>
+    <select id="alias"></select>
+
+    <div class="row">
+      <div>
+        <label for="maxTokens">max_tokens</label>
+        <input id="maxTokens" type="number" value="256" min="1" />
+      </div>
+      <div>
+        <label for="stream">流式</label>
+        <select id="stream"><option value="1">开</option><option value="0">关</option></select>
+      </div>
+    </div>
+
+    <label for="prompt">Prompt</label>
+    <textarea id="prompt">用一句话解释什么是幂等。</textarea>
+
+    <button id="send">发送</button>
+
+    <div class="scenarios">
+      <div class="hint">故障场景（点一下自动填空）</div>
+      <button data-alias="chat-broken" data-prompt="测试断路器">上游 500</button>
+      <button data-alias="chat-fail" data-prompt="测试限流">上游 429</button>
+      <button data-alias="chat-mock" data-prompt="hi">Mock 上游</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel">
+      <div class="out" id="output">等待请求…</div>
+      <div class="meta" id="meta"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
