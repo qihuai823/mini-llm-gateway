@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import redis_client as redis
-from app.api import admin, chat, health, models, requests
+from app.api import admin, chat, health, models, requests, usage
 from app.config import Settings, get_settings
 from app.errors import ErrorCode, GatewayError
 from app.middleware import RequestContextMiddleware
@@ -70,6 +70,7 @@ def create_app() -> FastAPI:
     app.include_router(models.router)
     app.include_router(admin.router)
     app.include_router(requests.router)
+    app.include_router(usage.router)
     web = Path(__file__).resolve().parent / "web"
     if web.is_dir():
         app.mount("/ui", StaticFiles(directory=web, html=True), name="ui")

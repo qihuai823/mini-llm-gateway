@@ -84,3 +84,38 @@ async def find_spend_log(session: AsyncSession, request_id: str, *, team_id: int
         "ttft_ms": row.ttft_ms,
         "latency_ms": row.latency_ms,
     }
+
+
+async def usage_by_provider(session: AsyncSession, *, since: datetime, team_id: int) -> list[dict[str, Any]]:
+    """Spend grouped by vendor and currency. A tenant scope is required."""
+    statement = (
+        select(
+            SpendLog.provider,
+            SpendLog.currency,
+            func.count().label("requests"),
+            func.coalesce(func.sum(SpendLog.input_tokens), 0).label("input_tokens"),
+            func.coalesce(func.sum(SpendLog.cached_tokens), 0).label("cached_tokens"),
+            func.coalesce(func.sum(SpendLog.output_tokens), 0).label("output_tokens"),
+            func.coalesce(func.sum(SpendLog.cost_micros), 0).label("cost_micros"),
+        )
+        .where(
+            SpendLog.created_at >= since,
+            SpendLog.team_id == team_id,
+            SpendLog.provider.is_not(None),
+        )
+        .group_by(SpendLog.provider, SpendLog.currency)
+        .order_by(func.sum(SpendLog.cost_micros).desc())
+    )
+    rows = (await session.execute(statement)).all()
+    return [
+        {
+            "provider": row.provider,
+            "currency": row.currency,
+            "requests": int(row.requests),
+            "input_tokens": int(row.input_tokens),
+            "cached_tokens": int(row.cached_tokens),
+            "output_tokens": int(row.output_tokens),
+            "cost_micros": int(row.cost_micros),
+        }
+        for row in rows
+    ]
