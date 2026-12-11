@@ -149,3 +149,8 @@ app/store/      ORM 与仓储
 - 重试判定只能走 `app.errors.should_retry_status`，业务代码不写裸状态码判断
 - 迁移只做 DDL，不改数据
 - 测试只测行为，不测结构
+
+## 用量看板
+
+打开 **http://127.0.0.1:8080/ui/dashboard.html**：按天请求量、厂商占比、成功率、p50/p95、首 token、缓存命中、预算余量。
+零构建、手绘 SVG、无 CDN 依赖。详见 `docs/DASHBOARD.md`。

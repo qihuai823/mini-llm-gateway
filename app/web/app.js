@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 const KEY_STORE = "mini_gw_key"; // session-only: a key left in localStorage outlives the tab
 const MAX_TURNS = 4;
 
-const output = $("output");
+const thread = $("thread");
 const status = $("status");
 const detail = $("detail");
 const keyInput = $("key");
@@ -13,6 +13,33 @@ keyInput.value = sessionStorage.getItem(KEY_STORE) || "";
 keyInput.addEventListener("change", () => sessionStorage.setItem(KEY_STORE, keyInput.value.trim()));
 
 const SYMBOL = { CNY: "¥", USD: "$" };
+let conversation = [];   // messages kept across turns when multi-turn is on
+let currentBubble = null;
+
+function clearThread() {
+  thread.innerHTML = "";
+  currentBubble = null;
+}
+
+function addBubble(role, text) {
+  const node = document.createElement("div");
+  node.className = `msg ${role}`;
+  const who = document.createElement("span");
+  who.className = "who";
+  who.textContent = role === "user" ? "你" : role === "assistant" ? "模型" : "工具";
+  node.appendChild(who);
+  const body = document.createElement("span");
+  body.textContent = text || "";
+  node.appendChild(body);
+  thread.appendChild(node);
+  thread.scrollTop = thread.scrollHeight;
+  return body;
+}
+
+function appendToBubble(body, text) {
+  body.textContent += text;
+  thread.scrollTop = thread.scrollHeight;
+}
 
 // The model cannot reach a vendor console, but it can reach the gateway's own ledger via this tool.
 const TOOL_DEFS = {
@@ -163,7 +190,8 @@ async function readStream(res, appendText) {
 async function send() {
   const key = keyInput.value.trim();
   if (!key) {
-    output.textContent = "先填虚拟 Key";
+    clearThread();
+    addBubble("assistant", "先填虚拟 Key");
     return;
   }
   sessionStorage.setItem(KEY_STORE, key);
@@ -171,11 +199,19 @@ async function send() {
   const toolChoice = $("tools").value;
   const tools = toolChoice === "none" ? null : TOOL_DEFS[toolChoice];
   const stream = $("stream").value === "1";
-  const messages = [{ role: "user", content: $("prompt").value }];
+  const multiTurn = $("multi").value === "1";
+  const prompt = $("prompt").value;
+  const messages = multiTurn ? [...conversation, { role: "user", content: prompt }] : [{ role: "user", content: prompt }];
   const deterministic = $("det").value === "1";
   const typedTemperature = $("temperature").value.trim();
 
-  output.textContent = "";
+  if (!multiTurn) conversation = [];
+  conversation = messages;
+  if (multiTurn || thread.children.length === 0) addBubble("user", prompt);
+  else {
+    clearThread();
+    addBubble("user", prompt);
+  }
   renderStatus(group("◌", "请求中…"));
   renderDetail([]);
   $("send").disabled = true;
@@ -210,7 +246,8 @@ async function send() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        output.textContent = JSON.stringify(err, null, 2);
+        clearThread();
+        addBubble("assistant", JSON.stringify(err, null, 2));
         errorBar((err.error || {}).code || res.status, `${res.status} · ${(err.error || {}).message || ""}`);
         renderDetail([["request", requestId.slice(0, 8)]]);
         return;
@@ -221,7 +258,8 @@ async function send() {
         let text = "";
         const streamed = await readStream(res, (piece) => {
           text += piece;
-          output.textContent += piece;
+          if (!currentBubble) currentBubble = addBubble("assistant", "");
+          appendToBubble(currentBubble, piece);
         });
         message = { role: "assistant", content: text || null };
         if (streamed.finishReason) finishReason = streamed.finishReason;
@@ -230,7 +268,7 @@ async function send() {
         const body = await res.json();
         message = body.choices[0].message;
         finishReason = body.choices[0].finish_reason || null;
-        if (message.content) output.textContent += message.content;
+        if (message.content) addBubble("assistant", message.content);
       }
 
       const info = await fetchRequestInfo(key, requestId);
@@ -264,8 +302,9 @@ async function send() {
         const last = turns[turns.length - 1] || {};
         const truncated = finishReason === "length";
         if (truncated) {
-          output.textContent += "\n\n⚠️ 输出被 max_tokens 截断（finish_reason=length），把 max_tokens 调大再试。\n";
+          addBubble("tool", "输出被 max_tokens 截断（finish_reason=length），把 max_tokens 调大再试。");
         }
+        conversation.push({ role: "assistant", content: message.content || "" });
         const reservedTotal = turns.reduce((sum, item) => sum + (item.reserved_micros || 0), 0);
         const costTotal = turns.reduce((sum, item) => sum + item.cost_micros, 0);
         renderDetail([
@@ -289,6 +328,8 @@ async function send() {
       }
 
       messages.push(message);
+      conversation.push(message);
+      currentBubble = null;
       for (const call of toolCalls) {
         let args = {};
         try {
@@ -296,23 +337,35 @@ async function send() {
         } catch {
           args = {};
         }
-        output.textContent += `\n→ ${call.function.name}(${JSON.stringify(args)})\n`;
         const result = await runTool(key, call.function.name, args);
-        output.textContent += `${result}\n\n`;
+        addBubble("tool", `${call.function.name}(${JSON.stringify(args)})\n${result}`);
         messages.push({ role: "tool", tool_call_id: call.id, content: result });
+        conversation.push({ role: "tool", tool_call_id: call.id, content: result });
       }
     }
-    output.textContent += `\n达到 ${MAX_TURNS} 轮上限，停止。\n`;
+    addBubble("tool", `达到 ${MAX_TURNS} 轮上限，停止。`);
   } catch (err) {
     const unreachable = err instanceof TypeError;
-    output.textContent = unreachable
-      ? "连不上网关。\n\n请确认 uvicorn 还在运行：\n  python -m uvicorn app.main:app --port 8080\n\n（这个报错来自浏览器，不是网关返回的）"
-      : String(err);
+    clearThread();
+    addBubble(
+      "assistant",
+      unreachable
+        ? "连不上网关。\n\n请确认 uvicorn 还在运行：\n  python -m uvicorn app.main:app --port 8080\n\n（这个报错来自浏览器，不是网关返回的）"
+        : String(err),
+    );
     errorBar(unreachable ? "网关不可达" : "客户端异常", unreachable ? "检查 8080" : "见左侧输出");
   } finally {
     $("send").disabled = false;
   }
 }
+
+$("reset").addEventListener("click", () => {
+  conversation = [];
+  clearThread();
+  renderStatus("");
+  renderDetail([]);
+  addBubble("assistant", "新对话已开始。");
+});
 
 $("send").addEventListener("click", send);
 keyInput.addEventListener("blur", loadModels);

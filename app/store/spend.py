@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Float, cast, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -129,3 +129,84 @@ async def usage_by_provider(session: AsyncSession, *, since: datetime, team_id: 
         }
         for row in rows
     ]
+
+
+async def usage_series(session: AsyncSession, *, since: datetime, team_id: int) -> list[dict[str, Any]]:
+    """Daily x vendor series for the dashboard. Buckets in UTC so the chart is deterministic."""
+    day = func.date_trunc("day", SpendLog.created_at)
+    statement = (
+        select(
+            day.label("day"),
+            SpendLog.provider,
+            SpendLog.currency,
+            func.count().label("requests"),
+            func.coalesce(func.sum(SpendLog.input_tokens), 0).label("input_tokens"),
+            func.coalesce(func.sum(SpendLog.cached_tokens), 0).label("cached_tokens"),
+            func.coalesce(func.sum(SpendLog.output_tokens), 0).label("output_tokens"),
+            func.coalesce(func.sum(SpendLog.cost_micros), 0).label("cost_micros"),
+        )
+        .where(SpendLog.created_at >= since, SpendLog.team_id == team_id, SpendLog.provider.is_not(None))
+        .group_by(day, SpendLog.provider, SpendLog.currency)
+        .order_by(day)
+    )
+    rows = (await session.execute(statement)).all()
+    return [
+        {
+            "day": row.day.date().isoformat(),
+            "provider": row.provider,
+            "currency": row.currency,
+            "requests": int(row.requests),
+            "input_tokens": int(row.input_tokens),
+            "cached_tokens": int(row.cached_tokens),
+            "output_tokens": int(row.output_tokens),
+            "cost_micros": int(row.cost_micros),
+        }
+        for row in rows
+    ]
+
+
+async def latency_stats(session: AsyncSession, *, since: datetime, team_id: int) -> dict[str, Any]:
+    """p50/p95 over the whole-team ledger. Percentiles are computed in SQL, not in Python."""
+    statement = select(
+        func.count().label("requests"),
+        func.percentile_cont(0.5).within_group(SpendLog.latency_ms).label("p50"),
+        func.percentile_cont(0.95).within_group(SpendLog.latency_ms).label("p95"),
+        func.percentile_cont(0.5).within_group(SpendLog.ttft_ms).label("ttft_p50"),
+        func.avg(cast(SpendLog.cached_tokens, Float) / func.nullif(SpendLog.input_tokens, 0)).label("cache_ratio"),
+    ).where(
+        SpendLog.created_at >= since,
+        SpendLog.team_id == team_id,
+        SpendLog.latency_ms.is_not(None),
+    )
+    row = (await session.execute(statement)).first()
+    if row is None or not row.requests:
+        return {"requests": 0, "p50_ms": None, "p95_ms": None, "ttft_p50_ms": None, "cache_ratio": None}
+    return {
+        "requests": int(row.requests),
+        "p50_ms": float(row.p50) if row.p50 is not None else None,
+        "p95_ms": float(row.p95) if row.p95 is not None else None,
+        "ttft_p50_ms": float(row.ttft_p50) if row.ttft_p50 is not None else None,
+        "cache_ratio": float(row.cache_ratio) if row.cache_ratio is not None else None,
+    }
+
+
+async def status_counts(session: AsyncSession, *, since: datetime, team_id: int) -> list[dict[str, Any]]:
+    statement = (
+        select(SpendLog.status, func.count().label("requests"))
+        .where(SpendLog.created_at >= since, SpendLog.team_id == team_id)
+        .group_by(SpendLog.status)
+        .order_by(func.count().desc())
+    )
+    rows = (await session.execute(statement)).all()
+    return [{"status": row.status, "requests": int(row.requests)} for row in rows]
+
+
+async def spend_in_window(session: AsyncSession, *, since: datetime, team_id: int) -> dict[str, int]:
+    """Spend per currency inside the window, for the budget gauge."""
+    statement = (
+        select(SpendLog.currency, func.coalesce(func.sum(SpendLog.cost_micros), 0).label("cost"))
+        .where(SpendLog.created_at >= since, SpendLog.team_id == team_id)
+        .group_by(SpendLog.currency)
+    )
+    rows = (await session.execute(statement)).all()
+    return {row.currency: int(row.cost) for row in rows}

@@ -30,8 +30,16 @@
   button:disabled { opacity: .5; cursor: not-allowed; }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
-  .out { min-height: 320px; white-space: pre-wrap; word-break: break-word;
-         background: #0b0f14; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .thread { min-height: 320px; max-height: 62vh; overflow-y: auto; background: #0b0f14;
+            border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex;
+            flex-direction: column; gap: 10px; }
+  .msg { border-radius: 10px; padding: 9px 12px; white-space: pre-wrap; word-break: break-word; max-width: 92%; }
+  .msg.user { align-self: flex-end; background: #17324f; }
+  .msg.assistant { align-self: flex-start; background: #161b22; border: 1px solid var(--line); }
+  .msg.tool { align-self: stretch; background: #10151c; border: 1px dashed var(--line);
+              color: var(--muted); font: 12px ui-monospace, Menlo, monospace; max-width: 100%; }
+  .msg .who { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  button.ghost { background: #1d2633; color: var(--text); border: 1px solid var(--line); }
   .status { display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
             margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
             font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
@@ -54,6 +62,7 @@
 <header>
   <h1>Mini LLM Gateway</h1>
   <span class="tag">Playground · 真实上游 · 逐条计费</span>
+  <a href="./dashboard.html" style="margin-left:auto;color:#4c9aff;font-size:13px;text-decoration:none">用量看板 →</a>
 </header>
 
 <main>
@@ -100,6 +109,20 @@
       <option value="usage">get_usage（查本团队花费）</option>
     </select>
 
+    <div class="row">
+      <div>
+        <label for="multi">多轮对话</label>
+        <select id="multi">
+          <option value="0">关（单轮）</option>
+          <option value="1">开（保留上下文）</option>
+        </select>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button id="reset" class="ghost">新对话</button>
+      </div>
+    </div>
+
     <button id="send">发送</button>
 
     <div class="scenarios">
@@ -112,7 +135,7 @@
 
   <section>
     <div class="panel">
-      <div class="out" id="output">等待请求…</div>
+      <div class="thread" id="thread"><div class="hint">单轮：每次发送都是独立请求。开启「多轮」后保留上下文。</div></div>
       <div class="status" id="status"></div>
       <div class="meta" id="detail"></div>
     </div>
