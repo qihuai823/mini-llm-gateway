@@ -154,3 +154,20 @@ app/store/      ORM 与仓储
 
 打开 **http://127.0.0.1:8080/ui/dashboard.html**：按天请求量、厂商占比、成功率、p50/p95、首 token、缓存命中、预算余量。
 零构建、手绘 SVG、无 CDN 依赖。详见 `docs/DASHBOARD.md`。
+
+## 预算准入三档（off / admit / strict）
+
+| 模式 | 准入依据 | 是否承诺硬上限 | 无法证明成本时 |
+| --- | --- | --- | --- |
+| `off` | 不预扣 | 否 | 放行 |
+| `admit`（默认） | 字符估算 + 推理余量 | **否**，best-effort | 价格缺失则拒绝 |
+| `strict` | UTF-8 字节上界 + 厂商声明上限 | 是（厂商守约前提下） | 拒绝 |
+
+```powershell
+$env:MINI_GW_BUDGET_ENFORCEMENT = "strict"
+```
+
+strict 依赖 `price_versions.max_output_tokens / max_reasoning_tokens`，这两个字段由人工按官方文档填写
+（`scripts/declare_caps.py`），未声明即拒绝。设计与边界见 `docs/BUDGET_HARD_CAP.md`。
+
+**已知缺口**：预算计数器不分币种，USD 与 CNY 按 1:1 消耗同一份额度。
