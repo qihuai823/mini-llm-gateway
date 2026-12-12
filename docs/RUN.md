@@ -167,3 +167,15 @@ $env:MINI_GW_UI_PASSWORD = "至少8位"
 ```powershell
 python -c "import secrets; print('MINI_GW_ENCRYPTION_KEY=' + secrets.token_urlsafe(32))" | Out-File -Append .env
 ```
+
+## 轮换虚拟 Key
+
+Key 泄露（贴进对话、截图、工单）后用它作废：
+
+```powershell
+python scripts/rotate_key.py platform-prod
+```
+
+- 旧 token 立即在数据库失效，新 token 只写进 `.dev-keys.json`（不打印）
+- 鉴权缓存是**进程内 5 秒 TTL**，所以最长约 5 秒后旧 token 完全失效；这段时间内旧 token 仍可能通过
+- 浏览器里存的旧 Key 会立刻失效，需要重新填
