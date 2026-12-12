@@ -1,12 +1,13 @@
 // Zero-build workbench: no bundler, no framework. Everything here is a browser primitive.
 import { escapeHtml, renderMarkdown, renderRowsTable } from "./markdown.js";
+
 const $ = (id) => document.getElementById(id);
 const KEY_STORE = "mini_gw_key"; // session-only: a key left in localStorage outlives the tab
 const MAX_TURNS = 4;
 
 const thread = $("thread");
-const status = $("status");
-const detail = $("detail");
+const statusBar = $("status");
+const reqDetail = $("reqDetail");
 const keyInput = $("key");
 const aliasSelect = $("alias");
 
@@ -14,8 +15,10 @@ keyInput.value = sessionStorage.getItem(KEY_STORE) || "";
 keyInput.addEventListener("change", () => sessionStorage.setItem(KEY_STORE, keyInput.value.trim()));
 
 const SYMBOL = { CNY: "¥", USD: "$" };
-let conversation = [];   // messages kept across turns when multi-turn is on
+let conversation = []; // messages kept across turns when multi-turn is on
 let currentBubble = null;
+
+// ---------------------------------------------------------------- rendering helpers
 
 function clearThread() {
   thread.innerHTML = "";
@@ -47,7 +50,103 @@ function appendToBubble(body, text) {
   thread.scrollTop = thread.scrollHeight;
 }
 
-// The model cannot reach a vendor console, but it can reach the gateway's own ledger via this tool.
+function money(micros, currency) {
+  const amount = micros / 1_000_000;
+  const symbol = SYMBOL[currency] || "";
+  const fixed = amount < 0.01 ? amount.toFixed(6) : amount.toFixed(4);
+  return `${symbol}${fixed} <span class="dim">·</span> ${micros} 微元 ${currency}`;
+}
+
+function shortMoney(micros, currency) {
+  const amount = micros / 1_000_000;
+  const symbol = SYMBOL[currency] || "";
+  return `${symbol}${amount < 0.01 ? amount.toFixed(6) : amount.toFixed(4)}`;
+}
+
+function percent(part, whole) {
+  if (!whole) return "0%";
+  const value = (part / whole) * 100;
+  return `${value >= 99.95 ? "99.9" : value.toFixed(value >= 10 ? 0 : 1)}%`;
+}
+
+function group(icon, html) {
+  return `<span class="grp"><span class="ico">${icon}</span>${html}</span>`;
+}
+
+function renderStatus(html) {
+  statusBar.innerHTML = html;
+}
+
+function errorBar(code, text) {
+  renderStatus(group("✕", `<span class="bad-text">${escapeHtml(code)}</span> <span class="dim">·</span> ${escapeHtml(text)}`));
+}
+
+/**
+ * The request panel holds only per-request facts. History lives in its own card so the two never
+ * read as one number.
+ */
+function renderRequestDetail(pairs) {
+  if (!pairs.length) {
+    reqDetail.innerHTML = '<div><span class="k">状态</span><span class="v dim">还没有请求</span></div>';
+    return;
+  }
+  reqDetail.innerHTML = pairs
+    .map(
+      ([label, value, cls]) =>
+        `<div><span class="k">${escapeHtml(label)}</span><span class="v ${cls || ""}">${value ?? "-"}</span></div>`,
+    )
+    .join("");
+}
+
+/**
+ * A tool call is its own collapsed block: one summary line (name, args, status, timing) plus the raw
+ * payload behind a click. Large tables therefore never push the model's answer out of view.
+ */
+function appendToolBlock({ name, args, ok, ms, table, raw }) {
+  const details = document.createElement("details");
+  details.className = "tool-call";
+
+  const summary = document.createElement("summary");
+  const nameNode = document.createElement("span");
+  nameNode.className = "name";
+  nameNode.textContent = name;
+  summary.appendChild(nameNode);
+
+  const argsNode = document.createElement("span");
+  argsNode.className = "dim";
+  argsNode.textContent = JSON.stringify(args);
+  summary.appendChild(argsNode);
+
+  const statusNode = document.createElement("span");
+  statusNode.className = ok ? "pill ok" : "pill err";
+  statusNode.textContent = ok ? "ok" : "error";
+  summary.appendChild(statusNode);
+
+  if (ms !== null && ms !== undefined) {
+    const timing = document.createElement("span");
+    timing.className = "dim";
+    timing.textContent = `${ms} ms`;
+    summary.appendChild(timing);
+  }
+
+  const hintNode = document.createElement("span");
+  hintNode.className = "dim";
+  hintNode.textContent = "· 展开原始返回";
+  summary.appendChild(hintNode);
+
+  details.appendChild(summary);
+
+  const rawBox = document.createElement("div");
+  rawBox.className = "raw";
+  rawBox.innerHTML = table || `<pre>${escapeHtml(raw || "")}</pre>`;
+  details.appendChild(rawBox);
+
+  thread.appendChild(details);
+  thread.scrollTop = thread.scrollHeight;
+}
+
+// ---------------------------------------------------------------- api calls
+
 const TOOL_DEFS = {
   usage: [
     {
@@ -65,37 +164,6 @@ const TOOL_DEFS = {
     },
   ],
 };
-
-function money(micros, currency) {
-  const amount = micros / 1_000_000;
-  const symbol = SYMBOL[currency] || "";
-  const fixed = amount < 0.01 ? amount.toFixed(6) : amount.toFixed(4);
-  return `${symbol}${fixed} <span class="dim">·</span> ${micros} 微元 ${currency}`;
-}
-
-function percent(part, whole) {
-  if (!whole) return "0%";
-  const value = (part / whole) * 100;
-  return `${value >= 99.95 ? "99.9" : value.toFixed(value >= 10 ? 0 : 1)}%`;
-}
-
-function group(icon, html) {
-  return `<span class="grp"><span class="ico">${icon}</span>${html}</span>`;
-}
-
-function renderStatus(html) {
-  status.innerHTML = html;
-}
-
-function renderDetail(pairs) {
-  detail.innerHTML = pairs
-    .map(([label, value]) => `<div><span class="dim">${label}</span> <span>${value}</span></div>`)
-    .join("");
-}
-
-function errorBar(code, text) {
-  renderStatus(group("✕", `<span class="bad">${code}</span> <span class="dim">·</span> ${text}`));
-}
 
 async function loadModels() {
   const key = keyInput.value.trim();
@@ -135,10 +203,10 @@ function frameReader() {
 }
 
 async function runTool(key, name, args) {
-  if (name !== "get_usage") return `unknown tool ${name}`;
+  if (name !== "get_usage") return { text: `unknown tool ${name}`, rows: [], ok: false };
   const hours = Number(args.since_hours) || 24;
   const res = await fetch(`/v1/usage?since_hours=${hours}`, { headers: { Authorization: `Bearer ${key}` } });
-  if (!res.ok) return `usage lookup failed: HTTP ${res.status}`;
+  if (!res.ok) return { text: `usage lookup failed: HTTP ${res.status}`, rows: [], ok: false };
   const body = await res.json();
   const lines = [`过去 ${hours} 小时的用量（来自网关账本）：`];
   for (const row of body.rows) {
@@ -149,7 +217,7 @@ async function runTool(key, name, args) {
     );
   }
   if (!body.rows.length) lines.push("- 窗口内没有记录");
-  return { text: lines.join("\n"), rows: body.rows };
+  return { text: lines.join("\n"), rows: body.rows, ok: true };
 }
 
 async function fetchRequestInfo(key, requestId) {
@@ -183,7 +251,8 @@ async function readStream(res, appendText) {
       const delta = choice.delta || {};
       if (delta.content) appendText(delta.content);
       for (const call of delta.tool_calls || []) {
-        const slot = calls[call.index] || (calls[call.index] = { id: "", type: "function", function: { name: "", arguments: "" } });
+        const slot =
+          calls[call.index] || (calls[call.index] = { id: "", type: "function", function: { name: "", arguments: "" } });
         if (call.id) slot.id = call.id;
         if (call.function && call.function.name) slot.function.name += call.function.name;
         if (call.function && call.function.arguments) slot.function.arguments += call.function.arguments;
@@ -192,6 +261,67 @@ async function readStream(res, appendText) {
   }
   return { usage, finishReason, calls: calls.filter(Boolean) };
 }
+
+// ---------------------------------------------------------------- history card
+
+async function loadHistory() {
+  const key = keyInput.value.trim();
+  const body = $("histBody");
+  if (!key) {
+    body.innerHTML = '<div class="hint">填入 Key 后自动加载。</div>';
+    return;
+  }
+  const res = await fetch("/v1/usage?since_hours=24", { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
+  if (!res || !res.ok) {
+    body.innerHTML = '<div class="hint">历史用量加载失败。</div>';
+    return;
+  }
+  const data = await res.json();
+  const rows = data.rows || [];
+  $("histWindow").textContent = `最近 ${data.window_hours} 小时 · 按厂商`;
+
+  if (!rows.length) {
+    body.innerHTML = '<div class="hint">窗口内没有记录。</div>';
+    $("histNote").textContent = "";
+    return;
+  }
+
+  body.innerHTML = `<table class="hist">
+    <thead><tr>
+      <th>厂商</th><th>请求</th><th>输入</th><th>缓存</th><th>输出</th><th>费用</th><th>币种</th>
+    </tr></thead>
+    <tbody>
+      ${rows
+        .map(
+          (row) => `<tr>
+            <td>${escapeHtml(row.provider)}</td>
+            <td>${row.requests}</td>
+            <td>${row.input_tokens.toLocaleString()}</td>
+            <td>${row.cached_tokens.toLocaleString()}</td>
+            <td>${row.output_tokens.toLocaleString()}</td>
+            <td>${shortMoney(row.cost_micros, row.currency)}</td>
+            <td class="dim">${escapeHtml(row.currency)}</td>
+          </tr>`,
+        )
+        .join("")}
+    </tbody>
+    <tfoot><tr>
+      <td>合计 ${data.requests} 次</td><td></td><td></td><td></td><td></td><td></td>
+      <td class="dim">币种不合并</td>
+    </tr></tfoot>
+  </table>`;
+
+  const currencies = [...new Set(rows.map((row) => row.currency))];
+  const overshoot = data.overshoot_micros || 0;
+  $("histNote").textContent =
+    currencies.length > 1
+      ? `不同币种分别累计，未做换算（${currencies.join(" / ")}）。${overshoot ? `窗口内容量超支 ${overshoot} 微元。` : ""}`
+      : overshoot
+        ? `窗口内容量超支 ${overshoot} 微元。`
+        : "";
+}
+
+// ---------------------------------------------------------------- send
 
 async function send() {
   const key = keyInput.value.trim();
@@ -207,11 +337,12 @@ async function send() {
   const stream = $("stream").value === "1";
   const multiTurn = $("multi").value === "1";
   const prompt = $("prompt").value;
-  const messages = multiTurn ? [...conversation, { role: "user", content: prompt }] : [{ role: "user", content: prompt }];
+  const messages = multiTurn
+    ? [...conversation, { role: "user", content: prompt }]
+    : [{ role: "user", content: prompt }];
   const deterministic = $("det").value === "1";
   const typedTemperature = $("temperature").value.trim();
 
-  if (!multiTurn) conversation = [];
   conversation = messages;
   if (multiTurn || thread.children.length === 0) addBubble("user", prompt);
   else {
@@ -219,11 +350,12 @@ async function send() {
     addBubble("user", prompt);
   }
   renderStatus(group("◌", "请求中…"));
-  renderDetail([]);
+  renderRequestDetail([]);
   $("send").disabled = true;
   const started = performance.now();
   const turns = [];
   let finishReason = null;
+  let toolCallCount = 0;
 
   try {
     for (let turn = 1; turn <= MAX_TURNS; turn += 1) {
@@ -255,7 +387,11 @@ async function send() {
         clearThread();
         addBubble("assistant", "", { html: `<pre>${escapeHtml(JSON.stringify(err, null, 2))}</pre>` });
         errorBar((err.error || {}).code || res.status, `${res.status} · ${(err.error || {}).message || ""}`);
-        renderDetail([["request", requestId.slice(0, 8)]]);
+        renderRequestDetail([
+          ["Request ID", escapeHtml(requestId || "-")],
+          ["HTTP Status", String(res.status)],
+          ["错误码", escapeHtml((err.error || {}).code || "-")],
+        ]);
         return;
       }
 
@@ -297,7 +433,10 @@ async function send() {
         const costHtml = Object.entries(totals)
           .map(([currency, micros]) => money(micros, currency))
           .join(" &nbsp;+&nbsp; ");
-        const clock = turns.length > 1 ? `${turns.length} 轮 · ${elapsed.toFixed(2)}s · ${speed} tok/s` : `${elapsed.toFixed(2)}s · ${speed} tok/s`;
+        const clock =
+          turns.length > 1
+            ? `${turns.length} 轮 · ${elapsed.toFixed(2)}s · ${speed} tok/s`
+            : `${elapsed.toFixed(2)}s · ${speed} tok/s`;
         renderStatus(
           [
             group("◷", clock),
@@ -305,31 +444,41 @@ async function send() {
             group("🗄", `缓存命中 ${percent(cachedTokens, inputTokens)}`),
           ].join(""),
         );
+
         const last = turns[turns.length - 1] || {};
         const truncated = finishReason === "length";
         if (truncated) {
-          addBubble("tool", "输出被 max_tokens 截断（finish_reason=length），把 max_tokens 调大再试。");
+          addBubble("assistant", "⚠️ 输出被 max_tokens 截断（finish_reason=length），把 max_tokens 调大再试。");
         }
         conversation.push({ role: "assistant", content: message.content || "" });
+
         const reservedTotal = turns.reduce((sum, item) => sum + (item.reserved_micros || 0), 0);
         const costTotal = turns.reduce((sum, item) => sum + item.cost_micros, 0);
-        renderDetail([
-          ["状态", '<span class="ok">200</span>'],
+        const overshoot = reservedTotal && costTotal > reservedTotal ? costTotal - reservedTotal : 0;
+        renderRequestDetail([
+          ["Request ID", escapeHtml(String(last.request_id || "-"))],
+          ["Provider", escapeHtml(last.provider || "-")],
+          ["Model", escapeHtml(last.upstream_model || "-")],
+          ["别名", escapeHtml(aliasSelect.value || "-")],
+          ["HTTP Status", '<span class="ok-text">200</span>'],
+          ["Duration", `${elapsed.toFixed(2)} s${last.latency_ms ? ` <span class="dim">(网关 ${last.latency_ms} ms)</span>` : ""}`],
+          ["Input Tokens", String(inputTokens)],
+          ["Output Tokens", String(outputTokens)],
+          ["Cached Tokens", `${cachedTokens} <span class="dim">(${percent(cachedTokens, inputTokens)})</span>`],
           [
-            "结束原因",
+            "Finish Reason",
             truncated
-              ? '<span class="warn">length（被截断）</span>'
-              : `<span class="${finishReason === "stop" || finishReason === null ? "ok" : "warn"}">${finishReason || "-"}</span>`,
+              ? '<span class="warn-text">length（被截断）</span>'
+              : `<span class="${finishReason === "stop" || finishReason === null ? "ok-text" : "warn-text"}">${escapeHtml(finishReason || "-")}</span>`,
           ],
-          ["厂商", last.provider || "-"],
-          ["模型", last.upstream_model || "-"],
-          ["token", `${inputTokens} in / ${outputTokens} out`],
-          ["预扣", reservedTotal ? `${reservedTotal} 微元` : "-"],
-          ["超支", costTotal > reservedTotal && reservedTotal ? `<span class="warn">+${costTotal - reservedTotal} 微元</span>` : '<span class="ok">无</span>'],
-          ["工具调用", String(Math.max(turns.length - 1, 0))],
-          ["request", String(last.request_id || "").slice(0, 8)],
-          ["记账", last.estimated ? '<span class="warn">估算</span>' : '<span class="ok">上游 usage</span>'],
+          ["Tool Calls", String(toolCallCount)],
+          ["Usage Source", last.estimated ? '<span class="warn-text">估算</span>' : '<span class="ok-text">上游 usage</span>'],
+          ["费用", Object.entries(totals).map(([currency, micros]) => shortMoney(micros, currency) + " " + currency).join(" + ")],
+          ["预算预留", reservedTotal ? `${reservedTotal} 微元` : "-"],
+          ["结算", costTotal ? `${costTotal} 微元${overshoot ? ` <span class="warn-text">超支 +${overshoot}</span>` : ""}` : "-"],
+          ["轮次", String(turns.length)],
         ]);
+        loadHistory();
         return;
       }
 
@@ -337,13 +486,16 @@ async function send() {
       conversation.push(message);
       currentBubble = null;
       for (const call of toolCalls) {
+        toolCallCount += 1;
         let args = {};
         try {
           args = JSON.parse(call.function.arguments || "{}");
         } catch {
           args = {};
         }
+        const toolStarted = performance.now();
         const result = await runTool(key, call.function.name, args);
+        const ms = Math.round(performance.now() - toolStarted);
         const table = renderRowsTable(result.rows || [], [
           { label: "厂商", key: "provider" },
           { label: "请求", key: "requests" },
@@ -353,16 +505,12 @@ async function send() {
           { label: "费用(微元)", key: "cost_micros" },
           { label: "币种", key: "currency" },
         ]);
-        addBubble("tool", "", {
-          html: `<code>${escapeHtml(call.function.name)}(${escapeHtml(JSON.stringify(args))})</code>${
-            table || `<pre>${escapeHtml(result.text)}</pre>`
-          }`,
-        });
+        appendToolBlock({ name: call.function.name, args, ok: result.ok, ms, table, raw: result.text });
         messages.push({ role: "tool", tool_call_id: call.id, content: result.text });
         conversation.push({ role: "tool", tool_call_id: call.id, content: result.text });
       }
     }
-    addBubble("tool", `达到 ${MAX_TURNS} 轮上限，停止。`);
+    addBubble("assistant", `达到 ${MAX_TURNS} 轮上限，停止。`);
   } catch (err) {
     const unreachable = err instanceof TypeError;
     clearThread();
@@ -378,20 +526,27 @@ async function send() {
   }
 }
 
+// ---------------------------------------------------------------- wiring
+
 $("reset").addEventListener("click", () => {
   conversation = [];
   clearThread();
   renderStatus("");
-  renderDetail([]);
+  renderRequestDetail([]);
   addBubble("assistant", "新对话已开始。");
 });
 
 $("send").addEventListener("click", send);
-keyInput.addEventListener("blur", loadModels);
-for (const button of document.querySelectorAll(".scenarios button")) {
+$("histRefresh").addEventListener("click", loadHistory);
+keyInput.addEventListener("blur", () => {
+  loadModels();
+  loadHistory();
+});
+for (const button of document.querySelectorAll("button[data-alias]")) {
   button.addEventListener("click", () => {
     aliasSelect.value = button.dataset.alias;
     $("prompt").value = button.dataset.prompt;
   });
 }
 loadModels();
+loadHistory();

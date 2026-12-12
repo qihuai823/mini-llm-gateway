@@ -8,6 +8,7 @@
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #232b36; --text: #e6edf3;
     --muted: #8b96a5; --accent: #4c9aff; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -16,28 +17,45 @@
            border-bottom: 1px solid var(--line); }
   header h1 { font-size: 15px; margin: 0; font-weight: 600; }
   header .tag { font-size: 12px; color: var(--muted); }
-  main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px 20px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  header a { color: var(--accent); font-size: 13px; text-decoration: none; }
+  main { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; padding: 16px 20px 24px;
+         align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .panel + .panel { margin-top: 16px; }
+  .section-title { font-size: 12px; letter-spacing: .04em; text-transform: uppercase;
+                   color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .section + .section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+
   label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
   input, select, textarea {
     width: 100%; background: #0b0f14; color: var(--text); border: 1px solid var(--line);
     border-radius: 8px; padding: 8px 10px; font: inherit;
   }
   textarea { min-height: 90px; resize: vertical; }
-  button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 8px;
+  button { padding: 10px; border: 0; border-radius: 8px;
            background: var(--accent); color: #06101f; font-weight: 600; cursor: pointer; }
   button:disabled { opacity: .5; cursor: not-allowed; }
+  button.wide { width: 100%; margin-top: 12px; }
+  button.ghost { background: #1d2633; color: var(--text); border: 1px solid var(--line); }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
-  .thread { min-height: 320px; max-height: 62vh; overflow-y: auto; background: #0b0f14;
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  details.box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+  details.box > summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none;
+                          display: flex; align-items: center; gap: 6px; }
+  details.box > summary::before { content: "▸"; transition: none; }
+  details.box[open] > summary::before { content: "▾"; }
+  details.box[open] > summary { margin-bottom: 10px; }
+
+  .thread { min-height: 300px; max-height: 58vh; overflow-y: auto; background: #0b0f14;
             border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex;
             flex-direction: column; gap: 10px; }
   .msg { border-radius: 10px; padding: 9px 12px; white-space: pre-wrap; word-break: break-word; max-width: 92%; }
   .msg.user { align-self: flex-end; background: #17324f; }
   .msg.assistant { align-self: flex-start; background: #161b22; border: 1px solid var(--line); }
-  .msg.tool { align-self: stretch; background: #10151c; border: 1px dashed var(--line);
-              color: var(--muted); font: 12px ui-monospace, Menlo, monospace; max-width: 100%; }
   .msg .who { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
   .msg .body > *:first-child { margin-top: 0; }
   .msg .body > *:last-child { margin-bottom: 0; }
@@ -46,112 +64,159 @@
   .msg .body ul, .msg .body ol { margin: 6px 0; padding-left: 20px; }
   .msg .body li { margin: 2px 0; }
   .msg .body code { background: #0b0f14; border: 1px solid var(--line); border-radius: 4px;
-                    padding: 1px 4px; font: 12px ui-monospace, Menlo, monospace; }
+                    padding: 1px 4px; font: 12px var(--mono); }
   .msg .body pre { background: #0b0f14; border: 1px solid var(--line); border-radius: 6px;
-                   padding: 8px 10px; overflow-x: auto; font: 12px ui-monospace, Menlo, monospace; }
-  .msg .body table { border-collapse: collapse; margin: 8px 0; font-size: 12px; width: 100%; }
-  .msg .body th, .msg .body td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
-  .msg .body th { background: #0b0f14; color: var(--muted); font-weight: 500; }
-  .msg .body td:last-child, .msg .body th:last-child { text-align: right; }
-  button.ghost { background: #1d2633; color: var(--text); border: 1px solid var(--line); }
+                   padding: 8px 10px; overflow-x: auto; font: 12px var(--mono); }
+  .msg .body table, .raw table { border-collapse: collapse; margin: 8px 0; font-size: 12px; width: 100%; }
+  .msg .body th, .msg .body td, .raw th, .raw td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  .msg .body th, .raw th { background: #0b0f14; color: var(--muted); font-weight: 500; }
+
+  /* 工具调用：折叠 + 状态行，默认只露一行 */
+  .tool-call { align-self: stretch; max-width: 100%; background: #10151c; border: 1px solid var(--line);
+               border-radius: 8px; padding: 8px 10px; }
+  .tool-call > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+                         font: 12px var(--mono); color: var(--text); list-style: none; }
+  .tool-call > summary::-webkit-details-marker { display: none; }
+  .tool-call .name { color: var(--accent); }
+  .tool-call .raw { margin-top: 10px; font: 12px var(--mono); color: var(--muted);
+                    max-height: 280px; overflow: auto; }
+  .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); }
+  .pill.ok { color: var(--ok); border-color: #1f6f32; }
+  .pill.err { color: var(--bad); border-color: #7a2a24; }
+
+  /* 本次请求 */
   .status { display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
             margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
-            font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+            font: 13px var(--mono); color: var(--text); }
   .status .grp { display: inline-flex; align-items: center; gap: 6px; }
   .status .ico { color: var(--muted); font-size: 12px; }
-  .status .dim, .meta .dim { color: var(--muted); }
-  .meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 16px;
-          margin-top: 10px; font-size: 12px; color: var(--muted); }
-  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
-          border: 1px solid var(--line); }
-  .ok { color: var(--ok); border-color: var(--ok); }
-  .warn { color: var(--warn); border-color: var(--warn); }
-  .bad { color: var(--bad); border-color: var(--bad); }
-  .hint { font-size: 12px; color: var(--muted); margin-top: 10px; }
-  .scenarios button { margin: 6px 6px 0 0; width: auto; padding: 6px 10px; font-size: 12px;
-                      background: #1d2633; color: var(--text); border: 1px solid var(--line); }
+  .dim { color: var(--muted); }
+  .ok-text { color: var(--ok); }
+  .warn-text { color: var(--warn); }
+  .bad-text { color: var(--bad); }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 6px 18px; font-size: 12px; }
+  .kv div { display: flex; justify-content: space-between; gap: 10px;
+            border-bottom: 1px dashed rgba(35, 43, 54, .7); padding: 3px 0; }
+  .kv .k { color: var(--muted); }
+  .kv .v { font-family: var(--mono); text-align: right; word-break: break-all; }
+
+  /* 历史用量 */
+  table.hist { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.hist th, table.hist td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  table.hist th:first-child, table.hist td:first-child { text-align: left; }
+  table.hist th { color: var(--muted); font-weight: 500; }
+  table.hist td { font-family: var(--mono); }
+  table.hist tfoot td { border-top: 1px solid var(--line); border-bottom: 0; color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <h1>Mini LLM Gateway</h1>
   <span class="tag">Playground · 真实上游 · 逐条计费</span>
-  <a href="./dashboard.html" style="margin-left:auto;color:#4c9aff;font-size:13px;text-decoration:none">用量看板 →</a>
+  <a href="./dashboard.html" style="margin-left:auto">用量看板 →</a>
 </header>
 
 <main>
   <section class="panel">
-    <label for="key">虚拟 Key（sk-mini-…）</label>
-    <input id="key" type="password" placeholder="sk-mini-..." autocomplete="off" />
-    <div class="hint">只存在浏览器本地；页面不会把它发给除网关以外的任何地方。</div>
+    <div class="section">
+      <h2 class="section-title">基础配置</h2>
+      <label for="key">虚拟 Key（sk-mini-…）</label>
+      <input id="key" type="password" placeholder="sk-mini-..." autocomplete="off" />
+      <div class="hint">只存在浏览器 sessionStorage；只会发给本网关。</div>
 
-    <label for="alias">模型别名</label>
-    <select id="alias"></select>
+      <label for="alias">模型别名</label>
+      <select id="alias"></select>
 
-    <div class="row">
-      <div>
-        <label for="maxTokens">max_tokens</label>
-        <input id="maxTokens" type="number" value="1024" min="1" />
+      <label for="prompt">Prompt</label>
+      <textarea id="prompt">用一句话解释什么是幂等。</textarea>
+    </div>
+
+    <div class="section">
+      <details class="box" id="advanced">
+        <summary>高级参数（max_tokens / temperature / 流式 / 可复现）</summary>
+        <div class="row">
+          <div>
+            <label for="maxTokens">max_tokens</label>
+            <input id="maxTokens" type="number" value="1024" min="1" />
+          </div>
+          <div>
+            <label for="stream">流式</label>
+            <select id="stream"><option value="1">开</option><option value="0">关</option></select>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="temperature">temperature</label>
+            <input id="temperature" type="number" step="0.1" min="0" max="2" placeholder="留空 = 厂商默认" />
+          </div>
+          <div>
+            <label for="det">可复现</label>
+            <select id="det">
+              <option value="0">否（默认）</option>
+              <option value="1">是（temperature=0）</option>
+            </select>
+          </div>
+        </div>
+        <div class="hint">「可复现」强制 temperature=0；用量数字仍会随真实调用变化。</div>
+      </details>
+    </div>
+
+    <div class="section">
+      <h2 class="section-title">调试与测试</h2>
+      <label for="tools">工具</label>
+      <select id="tools">
+        <option value="none">无（纯聊天）</option>
+        <option value="usage">get_usage（查本团队花费）</option>
+      </select>
+
+      <div class="row">
+        <div>
+          <label for="multi">多轮对话</label>
+          <select id="multi">
+            <option value="0">关（单轮）</option>
+            <option value="1">开（保留上下文）</option>
+          </select>
+        </div>
+        <div>
+          <label>&nbsp;</label>
+          <button id="reset" class="ghost" style="width:100%">新对话</button>
+        </div>
       </div>
-      <div>
-        <label for="stream">流式</label>
-        <select id="stream"><option value="1">开</option><option value="0">关</option></select>
+
+      <label>故障场景</label>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="ghost" data-alias="chat-broken" data-prompt="测试断路器">上游 500</button>
+        <button class="ghost" data-alias="chat-fail" data-prompt="测试限流">上游 429</button>
+        <button class="ghost" data-alias="chat-mock" data-prompt="hi">Mock 上游</button>
       </div>
     </div>
 
-    <div class="row">
-      <div>
-        <label for="temperature">temperature</label>
-        <input id="temperature" type="number" step="0.1" min="0" max="2" placeholder="留空 = 厂商默认" />
-      </div>
-      <div>
-        <label for="det">可复现</label>
-        <select id="det">
-          <option value="0">否（默认）</option>
-          <option value="1">是（temperature=0）</option>
-        </select>
-      </div>
-    </div>
-    <div class="hint">「可复现」会强制 temperature=0，同样的输入得到更稳定的输出；但用量数字每次都会变。</div>
-
-    <label for="prompt">Prompt</label>
-    <textarea id="prompt">用一句话解释什么是幂等。</textarea>
-
-    <label for="tools">工具</label>
-    <select id="tools">
-      <option value="none">无（纯聊天）</option>
-      <option value="usage">get_usage（查本团队花费）</option>
-    </select>
-
-    <div class="row">
-      <div>
-        <label for="multi">多轮对话</label>
-        <select id="multi">
-          <option value="0">关（单轮）</option>
-          <option value="1">开（保留上下文）</option>
-        </select>
-      </div>
-      <div>
-        <label>&nbsp;</label>
-        <button id="reset" class="ghost">新对话</button>
-      </div>
-    </div>
-
-    <button id="send">发送</button>
-
-    <div class="scenarios">
-      <div class="hint">故障场景（点一下自动填空）</div>
-      <button data-alias="chat-broken" data-prompt="测试断路器">上游 500</button>
-      <button data-alias="chat-fail" data-prompt="测试限流">上游 429</button>
-      <button data-alias="chat-mock" data-prompt="hi">Mock 上游</button>
-    </div>
+    <button id="send" class="wide">发送</button>
   </section>
 
   <section>
     <div class="panel">
-      <div class="thread" id="thread"><div class="hint">单轮：每次发送都是独立请求。开启「多轮」后保留上下文。</div></div>
+      <div class="thread" id="thread">
+        <div class="hint">单轮：每次发送都是独立请求。开启「多轮」后保留上下文。</div>
+      </div>
+
       <div class="status" id="status"></div>
-      <div class="meta" id="detail"></div>
+
+      <details class="box" id="reqBox" open>
+        <summary>本次请求详情</summary>
+        <div class="kv" id="reqDetail"><div><span class="k">状态</span><span class="v dim">还没有请求</span></div></div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h2 class="section-title" style="margin:0">历史用量</h2>
+        <span class="dim" id="histWindow" style="font-size:12px">最近 24 小时 · 按厂商</span>
+        <button id="histRefresh" class="ghost" style="margin-left:auto;padding:4px 10px;font-size:12px">刷新</button>
+      </div>
+      <div id="histBody"><div class="hint">填入 Key 后自动加载。</div></div>
+      <div class="hint" id="histNote"></div>
     </div>
   </section>
 </main>
