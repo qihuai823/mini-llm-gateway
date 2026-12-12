@@ -40,12 +40,19 @@ DEEPSEEK_PRICES = {
         "cached_micros_per_1m": 3_000,  # $0.003
         "output_micros_per_1m": 600_000,  # $0.60
         "reasoning_micros_per_1m": None,  # thinking tokens are billed as output
+        # https://api-docs.deepseek.com/quick_start/pricing — "MAX OUTPUT: MAXIMUM: 384K".
+        # Thinking mode is on by default with no separate reasoning figure, so reasoning is bounded
+        # by the same number. Verified 2026-12-12.
+        "max_output_tokens": 384 * 1024,
+        "max_reasoning_tokens": 384 * 1024,
     },
     "deepseek-v4-pro": {
         "input_micros_per_1m": 660_000,  # $0.66
         "cached_micros_per_1m": 22_000,  # $0.022
         "output_micros_per_1m": 1_980_000,  # $1.98
         "reasoning_micros_per_1m": None,
+        "max_output_tokens": 384 * 1024,
+        "max_reasoning_tokens": 384 * 1024,
     },
 }
 
@@ -63,6 +70,10 @@ QWEN_PRICES = {
         "cached_micros_per_1m": 100_000,  # 0.1 元, cache hit
         "output_micros_per_1m": 2_700_000,  # 2.7 元
         "reasoning_micros_per_1m": None,  # thinking tokens are billed as output
+        # https://help.aliyun.com/zh/model-studio/qwen3-8-flash — 最大输出 131072,
+        # 最大思维链长度 262144. Verified 2026-12-12.
+        "max_output_tokens": 131_072,
+        "max_reasoning_tokens": 262_144,
     },
 }
 
@@ -284,6 +295,10 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                     cached_micros_per_1m=price["cached_micros_per_1m"],
                     output_micros_per_1m=price["output_micros_per_1m"],
                     reasoning_micros_per_1m=price["reasoning_micros_per_1m"],
+                    max_output_tokens=price["max_output_tokens"],
+                    max_reasoning_tokens=price["max_reasoning_tokens"],
+                    source_url="https://api-docs.deepseek.com/quick_start/pricing",
+                    verified_at=datetime(2026, 12, 12, tzinfo=UTC),
                     peak_multiplier_bp=20_000,
                     peak_windows=PEAK_WINDOWS,
                     peak_weekdays_only=True,
@@ -302,6 +317,10 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                     cached_micros_per_1m=price["cached_micros_per_1m"],
                     output_micros_per_1m=price["output_micros_per_1m"],
                     reasoning_micros_per_1m=price["reasoning_micros_per_1m"],
+                    max_output_tokens=price["max_output_tokens"],
+                    max_reasoning_tokens=price["max_reasoning_tokens"],
+                    source_url="https://help.aliyun.com/zh/model-studio/qwen3-8-flash",
+                    verified_at=datetime(2026, 12, 12, tzinfo=UTC),
                     effective_from=datetime.now(UTC),
                 )
             )

@@ -301,3 +301,28 @@ return min(compute_cost_micros(...), max_reserve_micros)
 - 没有自动填充任何模型的能力声明（全部人工维护，`source_url` + `verified_at` 为空即视为未声明）。
 - 没有把 `admit` 的估算称为上界：账本里 `bound_basis=heuristic` 与 `bytes` 明确区分。
 - 没有宣称 strict 绝不超支：厂商违约（超出声明上限）时仍会超。
+
+---
+
+## 十、能力声明（2026-12-12 核实）
+
+人工维护，只写入厂商页面明确写出的数字。
+
+| Provider | 模型 | max_output_tokens | max_reasoning_tokens | 依据 |
+| --- | --- | --- | --- | --- |
+| deepseek | deepseek-flash | 393216（384K） | 393216 | [Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing)：MAX OUTPUT 384K；思考模式默认开启且无独立数值，故推理按同一上限 |
+| deepseek | deepseek-v4-pro | 393216 | 393216 | 同上 |
+| qwen / dashscope | qwen3.8-flash | 131072 | 262144 | [qwen3.8-flash 模型信息](https://help.aliyun.com/zh/model-studio/qwen3-8-flash)：最大输出 131072，最大思维链长度 262144 |
+| ollama | qwen2.5:3b | 8192 | 0 | [ollama qwen2.5:3b](https://ollama.com/library/qwen2.5:3b)：can generate up to 8K tokens；无思考模式 |
+| mock | ok / server-error / rate-limit / no-usage / slow | 5 | 0 | 本地 mock 契约固定 |
+
+实现方式：`scripts/declare_caps.py`（幂等），同时写进 `scripts/seed.py`，新库直接带上声明。
+
+### 已知缺口：预算计数不分币种
+
+`budget:spent` / `budget:reserved` 是**单一整数**，不区分币种。strict 下：
+
+- `chat-fast`（DeepSeek，USD）单次预留 ≈ 235946（微美元）
+- `chat-qwen-direct`（Qwen，CNY）单次预留 ≈ 707868（微元）
+
+两者直接相加进同一个计数器，**USD 与 CNY 按 1:1 消耗同一份额度**。这是既有缺陷（`docs/PRICING.md` 已记录），strict 让它更明显。真要修，需要按币种拆分计数器或引入汇率，属于下一轮的设计题。

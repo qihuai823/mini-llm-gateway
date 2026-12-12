@@ -131,15 +131,19 @@ async def _strict_amount(
     except Unprovable as exc:
         raise _unevaluable(exc.reason, exc.detail) from exc
 
+    total_output = bound.output_tokens + bound.reasoning_tokens
     usage = Usage(
         input_tokens=bound.input_tokens,
         cached_tokens=0,
-        output_tokens=bound.output_tokens,
+        # `billable_split` treats reasoning as a subset of output (true for vendor usage), so the
+        # bound is expressed the same way: visible + reasoning, with reasoning marked as a subset.
+        # Passing them disjoint silently dropped the reasoning cost.
+        output_tokens=total_output,
         reasoning_tokens=bound.reasoning_tokens,
     )
     # Deliberately NOT clamped by `max_reserve_micros`: clamping would make the bound a lie.
     amount = compute_cost_micros(usage, price, datetime.now(UTC))
-    return amount, bound.basis, bound.input_tokens, bound.output_tokens + bound.reasoning_tokens
+    return amount, bound.basis, bound.input_tokens, total_output
 
 
 def _admit_amount(
