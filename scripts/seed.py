@@ -306,19 +306,22 @@ async def main(force: bool = False) -> list[tuple[str, str]]:
                 )
             )
 
-        session.add(
-            PriceVersion(
-                provider="mock",
-                upstream_model="ok",
-                version=1,
-                currency="CNY",
-                input_micros_per_1m=2_000_000,
-                cached_micros_per_1m=500_000,
-                output_micros_per_1m=3_000_000,
-                reasoning_micros_per_1m=None,
-                effective_from=datetime.now(UTC),
+        # Every mock behaviour needs a price row: an unpriced model is rejected once budget
+        # enforcement is on, and the fault-injection aliases (chat-broken / chat-fail) are demos.
+        for mock_model in ("ok", "server-error", "rate-limit", "no-usage", "slow"):
+            session.add(
+                PriceVersion(
+                    provider="mock",
+                    upstream_model=mock_model,
+                    version=1,
+                    currency="CNY",
+                    input_micros_per_1m=2_000_000,
+                    cached_micros_per_1m=500_000,
+                    output_micros_per_1m=3_000_000,
+                    reasoning_micros_per_1m=None,
+                    effective_from=datetime.now(UTC),
+                )
             )
-        )
 
         session.add(
             PriceVersion(

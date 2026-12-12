@@ -32,6 +32,10 @@ class LedgerEntry:
     # What the request reserved before it ran. `cost_micros - reserved_micros` is the overshoot: positive
     # means the reservation was too small and the budget counter went past its limit.
     reserved_micros: int | None = None
+    # How the reserved amount was obtained: "heuristic" (admit) or "bytes" (strict).
+    bound_basis: str | None = None
+    estimated_input_tokens: int | None = None
+    output_bound_tokens: int | None = None
     cost_micros: int = 0
     currency: str = "CNY"
     ttft_ms: int | None = None
@@ -62,6 +66,9 @@ class LedgerEntry:
             "incomplete": self.incomplete,
             "price_version_id": self.price_version_id,
             "reserved_micros": self.reserved_micros,
+            "bound_basis": self.bound_basis,
+            "estimated_input_tokens": self.estimated_input_tokens,
+            "output_bound_tokens": self.output_bound_tokens,
             "cost_micros": self.cost_micros,
             "currency": self.currency,
             "ttft_ms": self.ttft_ms,

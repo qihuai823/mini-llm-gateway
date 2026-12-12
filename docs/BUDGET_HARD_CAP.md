@@ -240,3 +240,64 @@ return min(compute_cost_micros(...), max_reserve_micros)
 > `strict` 把"超支"从"可能发生"变成"只能发生在厂商违约时"；`admit` 只是把超支记录下来。
 
 **任何"预算绝不会超"的说法都不成立，除非同时具备：模型声明上限 + 厂商守约 + 计数对账。**
+
+---
+
+## 九、实现状态（本轮已落地）
+
+### 9.1 三档准入
+
+| 模式 | 预扣金额 | 价格缺失 | Redis 不可用 | 对账不新鲜 |
+| --- | --- | --- | --- | --- |
+| `off` | 不预扣 | 放行 | 放行 | 放行 |
+| `admit` | 字符估算 + 推理余量（封顶 5 CNY） | **拒绝** | 降级到 DB 校验 | 放行 |
+| `strict` | 字节上界 + 声明上限，**不封顶** | **拒绝** | **拒绝** | **拒绝** |
+
+拒绝码统一为 `budget_unevaluable`（HTTP 402），message 里带原因：`price_missing` /
+`model_output_cap_undeclared` / `reasoning_cap_undeclared` / `multimodal_content` /
+`reconciliation_stale` / `never_reconciled` / `counter_unavailable` / `rate_limiter_unavailable`。
+
+### 9.2 关键文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `app/usage/bound.py` | 字节上界、声明上限、`Unprovable`、`PREMISE` 常量 |
+| `app/quota/service.py` | 三档分支；strict 的 fail-closed |
+| `app/quota/reconcile.py` | 对账 + 健康判定（`ok` / `reconcile_failed` / `never_reconciled` / `reconciliation_stale` / `counter_unavailable`） |
+| `app/main.py` | 启动时对账一次 + 每 `budget_rebuild_interval_s` 周期对账 |
+| `app/api/health.py` | `/ready` 增加 `budget_counters` 字段（不影响 ready 判定） |
+| `app/quota/budget.py` | `Reservation` 携带 `bound_basis` / `estimated_input_tokens` / `output_bound_tokens` |
+| `app/usage/ledger.py`、`app/services/ledger_writer.py` | 三个字段写入账本 |
+| `app/store/models.py`、`scripts/init_db.py` | 能力字段 + 账本字段 + 幂等迁移 |
+
+### 9.3 迁移
+
+`PATCHES` 现在是幂等的 `ADD COLUMN IF NOT EXISTS`，包含此前遗漏的 `spend_logs.reserved_micros`。
+
+| 库 | 结果 |
+| --- | --- |
+| 已有库（mini_gw，重复执行两次） | 8 个新列齐全 |
+| 全新库（mini_gw_fresh，`create_all` + PATCHES） | 8 个新列齐全 |
+
+### 9.4 strict 支持范围（实测，2026-12-12）
+
+| 别名 / 模型 | strict 结果 | 原因 |
+| --- | --- | --- |
+| `chat-mock`（mock/ok） | ✅ 200，`bound_basis=bytes`，`reserved=105` | mock 契约固定：`max_output_tokens=5`、`max_reasoning_tokens=0` |
+| `chat-qwen-direct`（qwen） | ❌ 402 `budget_unevaluable` | 未声明输出/推理上限 |
+| `chat-fast`（deepseek） | ❌ 402 | 同上 |
+| `chat-local`（ollama） | ❌ 402 | 同上 |
+| `chat-broken`（mock/server-error） | ✅ 准入后 502 | 契约已声明，失败来自上游行为 |
+
+### 9.5 对账是否会破坏在途预留
+
+不会。`rebuild()` 只写 `budget:spent:*`；在途预留存放在 `budget:reserved:*` 与 ticket ZSET，重建不触碰它们。
+
+**残留竞态**：在"读账本"与"写 Redis"之间发生的结算会被覆盖，下一轮周期修复。因此对账是最终一致，**不能替代准入时的安全校验**——这也是 `strict` 在计数器不新鲜时直接拒绝的原因。
+
+### 9.6 本轮明确没做的
+
+- 没有引入 tokenizer：`strict` 只用字节上界。
+- 没有自动填充任何模型的能力声明（全部人工维护，`source_url` + `verified_at` 为空即视为未声明）。
+- 没有把 `admit` 的估算称为上界：账本里 `bound_basis=heuristic` 与 `bytes` 明确区分。
+- 没有宣称 strict 绝不超支：厂商违约（超出声明上限）时仍会超。

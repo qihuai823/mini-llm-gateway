@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,6 +29,10 @@ class Settings(BaseSettings):
     key_cache_redis_ttl_s: int = 30
 
     reserve_ttl_s: int = 900
+    # off   : record spend, never block
+    # admit : reserve an estimate and block when it exceeds the limit (best effort, NOT a hard cap)
+    # strict: admit only when the whole request cost has a provable upper bound; otherwise reject
+    budget_enforcement: Literal["off", "admit", "strict"] = "admit"
     max_reserve_micros: int = 5_000_000
     # Reasoning tokens are billed but are NOT bounded by `max_tokens`, so a reservation that only
     # budgets `max_tokens` can underestimate the real cost by an order of magnitude.

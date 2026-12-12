@@ -35,6 +35,9 @@ def build_entry(
     started: float | None = None,
     at: datetime | None = None,
     reserved_micros: int | None = None,
+    bound_basis: str | None = None,
+    estimated_input_tokens: int | None = None,
+    output_bound_tokens: int | None = None,
 ) -> tuple[LedgerEntry, int]:
     cost = compute_cost_micros(usage, price, at) if usage is not None and price is not None else 0
     if usage is not None and price is None:
@@ -64,6 +67,9 @@ def build_entry(
         incomplete=incomplete,
         price_version_id=price.version_id if price else None,
         reserved_micros=reserved_micros,
+        bound_basis=bound_basis,
+        estimated_input_tokens=estimated_input_tokens,
+        output_bound_tokens=output_bound_tokens,
         cost_micros=cost,
         currency=price.currency if price else "CNY",
         ttft_ms=ttft_ms,

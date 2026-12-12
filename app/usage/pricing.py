@@ -28,6 +28,10 @@ class Price:
     peak_multiplier_bp: int | None = None
     peak_windows: tuple[tuple[int, int], ...] = ()
     peak_weekdays_only: bool = True
+    # Declared by the vendor's own documentation. `None` means "not proven", so `strict` budget
+    # enforcement refuses the request instead of guessing.
+    max_output_tokens: int | None = None
+    max_reasoning_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

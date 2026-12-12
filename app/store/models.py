@@ -131,6 +131,12 @@ class PriceVersion(Base):
     upstream_model: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     currency: Mapped[str] = mapped_column(Text, nullable=False, default="CNY")
+    # Declared by the vendor's own documentation, never inferred from a sibling model. NULL means
+    # "not proven", which makes `strict` budget enforcement reject the request.
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    max_reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     input_micros_per_1m: Mapped[int] = mapped_column(BigInteger, nullable=False)
     cached_micros_per_1m: Mapped[int] = mapped_column(BigInteger, nullable=False)
     output_micros_per_1m: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -174,6 +180,10 @@ class SpendLog(Base):
     incomplete: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     price_version_id: Mapped[int | None] = mapped_column(ForeignKey("price_versions.id", ondelete="RESTRICT"))
     reserved_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # How the admission-time bound was obtained. `bytes` is a proof, `heuristic` is not.
+    bound_basis: Mapped[str | None] = mapped_column(Text)
+    estimated_input_tokens: Mapped[int | None] = mapped_column(BigInteger)
+    output_bound_tokens: Mapped[int | None] = mapped_column(BigInteger)
     cost_micros: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     currency: Mapped[str] = mapped_column(Text, nullable=False, default="CNY")
     ttft_ms: Mapped[int | None] = mapped_column(Integer)

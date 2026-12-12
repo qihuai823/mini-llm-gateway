@@ -18,6 +18,7 @@ from app.config import DEFAULT_MASTER_KEY, Settings, get_settings
 from app.errors import ErrorCode, GatewayError
 from app.middleware import RequestContextMiddleware
 from app.observability import configure_logging, log_event, request_id_var
+from app.quota import reconcile
 from app.quota.budget import sweep_expired_tickets, utc_now
 from app.redis_client import get_redis
 from app.services import provider_audit
@@ -41,16 +42,49 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
     refuse_default_secrets(settings)
     app.state.http = build_http_client(settings)
+    # Reconcile before serving: `strict` refuses while the counters have never been verified, so a
+    # first cycle that only runs later would reject every request on a fresh start.
+    await _reconcile_once(settings)
     sweeper = asyncio.create_task(_sweep_reservations(settings))
     auditor = asyncio.create_task(_audit_providers(settings))
+    reconciler = asyncio.create_task(_reconcile_forever(settings))
     try:
         yield
     finally:
         sweeper.cancel()
         auditor.cancel()
+        reconciler.cancel()
         await app.state.http.aclose()
         await redis.close()
         await db.dispose()
+
+
+async def _reconcile_once(settings: Settings) -> None:
+    try:
+        count = await reconcile.reconcile_all(settings, get_redis(settings))
+        log_event("budget.reconciled", scopes=count)
+    except Exception as exc:  # noqa: BLE001  # startup must survive a broken reconciliaton
+        log_event("budget.reconcile_failed", error=str(exc)[:200])
+        try:
+            await reconcile.mark_failed(get_redis(settings), str(exc))
+        except Exception as inner:  # noqa: BLE001
+            log_event("budget.reconcile_state_failed", error=str(inner)[:150])
+
+
+async def _reconcile_forever(settings: Settings) -> None:
+    while True:
+        await asyncio.sleep(settings.budget_rebuild_interval_s)
+        try:
+            count = await reconcile.reconcile_all(settings, get_redis(settings))
+            log_event("budget.reconciled", scopes=count)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log_event("budget.reconcile_failed", error=str(exc)[:200])
+            try:
+                await reconcile.mark_failed(get_redis(settings), str(exc))
+            except Exception as inner:  # noqa: BLE001
+                log_event("budget.reconcile_state_failed", error=str(inner)[:150])
 
 
 def refuse_default_secrets(settings: Settings) -> None:

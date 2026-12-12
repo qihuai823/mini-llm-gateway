@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from redis.asyncio import Redis
@@ -25,6 +26,10 @@ class Reservation:
     amount_micros: int
     ticket_id: str
     degraded: bool = False
+    # How the amount was produced: "heuristic" (admit, an estimate) or "bytes" (strict, a proof).
+    bound_basis: str | None = None
+    estimated_input_tokens: int | None = None
+    output_bound_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,14 +72,19 @@ async def load_budget(session: AsyncSession, org_id: int, team_id: int, api_key_
     )
     if best is None:
         return None
+    return to_budget(best)
+
+
+def to_budget(row: Any) -> Budget:
+    """Map a budget row (ORM or duck-typed) to the frozen dataclass used by the quota layer."""
     return Budget(
-        scope_type=best.scope_type,
-        scope_id=best.scope_id,
-        period=best.period,  # type: ignore[arg-type]  # constrained by the schema comment, not by an enum
-        limit_micros=best.limit_micros,
-        soft_limit_micros=best.soft_limit_micros,
-        action=best.action,
-        reset_at=best.reset_at,
+        scope_type=row.scope_type,
+        scope_id=row.scope_id,
+        period=row.period,  # constrained by the schema comment, not by an enum
+        limit_micros=row.limit_micros,
+        soft_limit_micros=row.soft_limit_micros,
+        action=row.action,
+        reset_at=row.reset_at,
     )
 
 

@@ -15,6 +15,7 @@ class ErrorCode(StrEnum):
     not_found = "not_found"
     rate_limited = "rate_limited"
     budget_exceeded = "budget_exceeded"
+    budget_unevaluable = "budget_unevaluable"
     upstream_rate_limited = "upstream_rate_limited"
     upstream_insufficient_balance = "upstream_insufficient_balance"
     upstream_error = "upstream_error"
@@ -45,6 +46,7 @@ CODE_TO_TYPE: Final[dict[ErrorCode, ErrorType]] = {
     ErrorCode.not_found: ErrorType.not_found_error,
     ErrorCode.rate_limited: ErrorType.rate_limit_error,
     ErrorCode.budget_exceeded: ErrorType.rate_limit_error,
+    ErrorCode.budget_unevaluable: ErrorType.invalid_request_error,
     ErrorCode.upstream_rate_limited: ErrorType.rate_limit_error,
     ErrorCode.upstream_insufficient_balance: ErrorType.api_error,
     ErrorCode.upstream_error: ErrorType.api_error,
@@ -66,6 +68,7 @@ CODE_TO_STATUS: Final[dict[ErrorCode, int]] = {
     ErrorCode.not_found: 404,
     ErrorCode.rate_limited: 429,
     ErrorCode.budget_exceeded: 429,
+    ErrorCode.budget_unevaluable: 402,
     ErrorCode.upstream_rate_limited: 429,
     ErrorCode.upstream_insufficient_balance: 402,
     ErrorCode.upstream_error: 502,

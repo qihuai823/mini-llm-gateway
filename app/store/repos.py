@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -149,6 +150,8 @@ async def resolve_price(session: AsyncSession, provider: str, upstream_model: st
         peak_multiplier_bp=row.peak_multiplier_bp,
         peak_windows=tuple((int(start), int(end)) for start, end in (row.peak_windows or [])),
         peak_weekdays_only=row.peak_weekdays_only,
+        max_output_tokens=row.max_output_tokens,
+        max_reasoning_tokens=row.max_reasoning_tokens,
     )
 
 
@@ -158,6 +161,12 @@ async def load_budget_rows(session: AsyncSession, *, org_id: int, team_id: int, 
         Budget.scope_type.in_(["key", "team", "org"]),
         Budget.scope_id.in_([api_key_id, team_id, org_id]),
     )
+    return list((await session.execute(statement)).scalars().all())
+
+
+async def all_budgets(session: AsyncSession) -> list[Any]:
+    """Every configured budget, for periodic reconciliation against the ledger."""
+    statement = select(Budget).where(Budget.scope_type.in_(["key", "team", "org"]))
     return list((await session.execute(statement)).scalars().all())
 
 

@@ -22,7 +22,7 @@ from app.quota.service import settle as settle_quota
 from app.schemas.chat import ChatCompletionBody
 from app.services.chat import build_call, estimated_usage, message_from_payload, price_for, timeouts_for
 from app.services.dispatch import run_with_fallback
-from app.services.ledger_writer import record_quietly
+from app.services.ledger_writer import note_overshoot, record_quietly
 from app.store import repos
 from app.stream.relay import StreamState, relay
 from app.usage.pricing import Price
@@ -195,8 +195,18 @@ async def _finish(
         ttft_ms=state.ttft_ms,
         started=started,
         at=started_at,
+        reserved_micros=reservation.amount_micros if reservation else None,
+        bound_basis=reservation.bound_basis if reservation else None,
+        estimated_input_tokens=reservation.estimated_input_tokens if reservation else None,
+        output_bound_tokens=reservation.output_bound_tokens if reservation else None,
     )
     await settle_quota(get_settings(), reservation, cost_micros)
+    note_overshoot(
+        request_id=request_id,
+        alias=body.model,
+        reserved=reservation.amount_micros if reservation else None,
+        actual=cost_micros,
+    )
     log_event(
         "chat.stream_finished",
         team_id=principal.team_id,

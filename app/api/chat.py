@@ -234,6 +234,9 @@ async def complete_response(
             started=started,
             at=started_at,
             reserved_micros=reservation.amount_micros if reservation else None,
+            bound_basis=reservation.bound_basis if reservation else None,
+            estimated_input_tokens=reservation.estimated_input_tokens if reservation else None,
+            output_bound_tokens=reservation.output_bound_tokens if reservation else None,
         )
         note_overshoot(
             request_id=request_id,
