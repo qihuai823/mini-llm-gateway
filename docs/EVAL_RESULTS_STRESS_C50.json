@@ -1,0 +1,33 @@
+{
+  "ran_at": "2026-12-14T19:10:12Z",
+  "results": [
+    {
+      "model": "chat-qwen-direct",
+      "concurrency": 50,
+      "duration_s": 62.0,
+      "requests": 766,
+      "rps": 12.35,
+      "statuses": {
+        "503": 1536,
+        "200": 766,
+        "504": 1
+      },
+      "transport_errors": 0,
+      "client_p50_ms": 2213.5,
+      "client_p95_ms": 3363.8,
+      "client_p99_ms": 4133.5,
+      "gateway_p50_ms": 1834.0,
+      "gateway_p95_ms": 2896.0,
+      "gateway_p99_ms": 3823.0,
+      "ledger_rows": 766,
+      "ledger_missing": 0,
+      "vendor_input_tokens": 48258,
+      "ledger_input_tokens": 48258,
+      "vendor_output_tokens": 50773,
+      "ledger_output_tokens": 50773,
+      "cost_micros": 176048,
+      "currency": "CNY",
+      "stdev_ms": 711.9
+    }
+  ]
+}
